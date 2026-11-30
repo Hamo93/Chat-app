@@ -1,0 +1,13 @@
+{
+  "name": "wasel",
+  "version": "5.0.0",
+  "description": "واصل - تطبيق مراسلة عربي بتشفير طرف-لطرف",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "socket.io": "^4.7.5",
+    "pg": "^8.11.0"
+  }
+}
