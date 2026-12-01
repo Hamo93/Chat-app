@@ -1,15 +1,13 @@
 {
   "name": "wasel",
   "version": "6.0.0",
-  "description": "واصل - تطبيق مراسلة عربي بتشفير طرف-لطرف (صور وملفات)",
+  "description": "Wasel messaging app",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
     "pg": "^8.11.0",
-    "pg-mem": "^3.0.14",
-    "puppeteer-core": "^25.19.0",
     "socket.io": "^4.7.5"
   }
 }
