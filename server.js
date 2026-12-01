@@ -1,4 +1,4 @@
-// واصل v5 — سيرفر المراسلة (Node.js + Socket.IO)
+// واصل v6 — سيرفر المراسلة (Node.js + Socket.IO) — مرفقات: صور وملفات
 // التشفير طرف-لطرف يحصل في المتصفح؛ السيرفر يخزّن ويمرّر نصوصًا مشفّرة فقط.
 const http = require('http');
 const fs = require('fs');
@@ -39,6 +39,80 @@ async function loadDB() {
     try { db = Object.assign(EMPTY(), JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) { db = EMPTY(); }
   }
 }
+// ---------- المرفقات (صور وملفات) ----------
+// الملف بيتشفر في المتصفح قبل الرفع، فالسيرفر بيخزن بايتات مشفرة بس ومش بيقدر يفتحها.
+const MAX_FILE = 8 * 1024 * 1024;        // أقصى حجم للملف الواحد: 8 ميجا
+const MAX_TOTAL = 500 * 1024 * 1024;     // أقصى حجم لكل المرفقات: 500 ميجا (الخطة المجانية في Neon 1 جيجا)
+const FILES_DIR = path.join(DATA_DIR, 'files');
+
+async function initFiles() {
+  if (pool) {
+    await withRetry(() => pool.query(
+      'CREATE TABLE IF NOT EXISTS wasel_files (id TEXT PRIMARY KEY, owner TEXT NOT NULL, recipient TEXT NOT NULL, name TEXT, mime TEXT, size INT NOT NULL, data BYTEA NOT NULL, ts BIGINT NOT NULL)'));
+    await withRetry(() => pool.query('CREATE INDEX IF NOT EXISTS wasel_files_ts ON wasel_files (ts)'));
+    console.log('جدول المرفقات جاهز');
+  } else {
+    fs.mkdirSync(FILES_DIR, { recursive: true });
+  }
+}
+async function filesTotal() {
+  if (pool) {
+    const r = await withRetry(() => pool.query('SELECT COALESCE(SUM(size),0)::bigint AS t FROM wasel_files'));
+    return Number(r.rows[0].t);
+  }
+  let t = 0;
+  try { for (const f of fs.readdirSync(FILES_DIR)) { if (f.endsWith('.json')) continue; t += fs.statSync(path.join(FILES_DIR, f)).size; } } catch (e) {}
+  return t;
+}
+async function saveFile(rec, buf) {
+  if (pool) {
+    await withRetry(() => pool.query(
+      'INSERT INTO wasel_files (id, owner, recipient, name, mime, size, data, ts) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+      [rec.id, rec.owner, rec.recipient, rec.name, rec.mime, rec.size, buf, rec.ts]));
+    return;
+  }
+  fs.mkdirSync(FILES_DIR, { recursive: true });
+  fs.writeFileSync(path.join(FILES_DIR, rec.id), buf);
+  fs.writeFileSync(path.join(FILES_DIR, rec.id + '.json'), JSON.stringify(rec));
+}
+function toBuf(d) {
+  if (Buffer.isBuffer(d)) return d;
+  if (d instanceof Uint8Array) return Buffer.from(d);
+  if (typeof d === 'string') return Buffer.from(d.replace(/^\\x/, ''), 'hex');
+  return Buffer.from(d);
+}
+async function loadFile(fid) {
+  if (pool) {
+    const r = await withRetry(() => pool.query('SELECT id, owner, recipient, name, mime, size, data FROM wasel_files WHERE id = $1', [fid]));
+    if (!r.rows.length) return null;
+    const row = r.rows[0];
+    row.data = toBuf(row.data);
+    return row;
+  }
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(FILES_DIR, fid + '.json'), 'utf8'));
+    const data = fs.readFileSync(path.join(FILES_DIR, fid));
+    return Object.assign(meta, { data });
+  } catch (e) { return null; }
+}
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let n = 0, over = false;
+    req.on('data', c => {
+      n += c.length;
+      if (n > limit) { over = true; chunks.length = 0; return; }  // بنكمل نقرا ونرمي، عشان نرد برسالة واضحة
+      chunks.push(c);
+    });
+    req.on('end', () => over ? reject(new Error('big')) : resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+function hdr(req, name) {
+  const v = req.headers[name];
+  if (!v) return '';
+  try { return decodeURIComponent(String(v)); } catch (e) { return String(v); }
+}
+
 let saveTimer = null, saving = false, dirty = false;
 async function flush() {
   if (saving) { dirty = true; return; }
@@ -96,6 +170,43 @@ const server = http.createServer(async (req, res) => {
     if (!user || user.passHash !== hashPass(password, user.salt)) return json(401, { error: 'بيانات الدخول غلط' });
     const token = id(); db.sessions[token] = user.id; saveDB();
     return json(200, { token, username: uname });
+  }
+  // ---------- رفع وتنزيل المرفقات ----------
+  if (req.method === 'POST' && req.url === '/api/file') {
+    const u = authUser(req.headers['x-token']);
+    if (!u) return json(401, { error: 'جلسة غير صالحة' });
+    const to = db.users.find(x => x.username === hdr(req, 'x-recipient'));
+    if (!to) return json(400, { error: 'المستلم غير موجود' });
+    let buf;
+    try { buf = await readRaw(req, MAX_FILE); }
+    catch (e) { return json(413, { error: 'الملف أكبر من 8 ميجا' }); }
+    if (!buf || !buf.length) return json(400, { error: 'ملف فاضي' });
+    try {
+      const total = await filesTotal();
+      if (total + buf.length > MAX_TOTAL) return json(507, { error: 'مساحة المرفقات اتملت' });
+      const rec = { id: id(), owner: u.username, recipient: to.username,
+        name: hdr(req, 'x-name').slice(0, 120), mime: hdr(req, 'x-mime').slice(0, 100),
+        size: buf.length, ts: Date.now() };
+      await saveFile(rec, buf);
+      return json(200, { ok: true, id: rec.id, size: rec.size });
+    } catch (e) {
+      console.error('فشل رفع الملف:', e.message);
+      return json(500, { error: 'الرفع فشل، جرب تاني' });
+    }
+  }
+  if (req.method === 'GET' && req.url.startsWith('/api/file/')) {
+    const u = authUser(req.headers['x-token']);
+    if (!u) return json(401, { error: 'جلسة غير صالحة' });
+    const fid = req.url.split('?')[0].slice('/api/file/'.length);
+    try {
+      const f = await loadFile(fid);
+      if (!f || (f.owner !== u.username && f.recipient !== u.username)) return json(404, { error: 'المرفق مش موجود' });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': f.data.length, 'Cache-Control': 'private, max-age=31536000, immutable' });
+      return res.end(f.data);
+    } catch (e) {
+      console.error('فشل تنزيل الملف:', e.message);
+      return json(500, { error: 'الملف مش متاح' });
+    }
   }
   // تقديم الملفات الثابتة
   let p = req.url === '/' ? '/index.html' : req.url.split('?')[0];
@@ -278,5 +389,5 @@ io.on('connection', (socket) => {
   });
 });
 
-loadDB().then(() => server.listen(PORT, () => console.log('واصل شغال على http://localhost:' + PORT)))
+loadDB().then(initFiles).then(() => server.listen(PORT, () => console.log('واصل شغال على http://localhost:' + PORT)))
   .catch(e => { console.error('تعذر الاتصال بقاعدة البيانات:', e.message); process.exit(1); });
