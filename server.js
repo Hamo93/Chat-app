@@ -1,4 +1,4 @@
-// واصل v15 — سيرفر المراسلة (Node.js + Socket.IO) — تعديل، ردود فعل، بروفايل، آخر ظهور، تثبيت وكتم
+// واصل v16 — سيرفر المراسلة (Node.js + Socket.IO) — إدارة الجروبات، حالات مشفرة، مكالمات أقوى
 // التشفير طرف-لطرف يحصل في المتصفح؛ السيرفر يخزّن ويمرّر نصوصًا مشفّرة فقط.
 const http = require('http');
 const fs = require('fs');
@@ -264,7 +264,7 @@ function sendPush(toName, fromName, kind, muteKey) {
   const body = kind === 'call' ? 'مكالمة واردة 📞' : kind === 'missed' ? 'مكالمة فائتة' : kind === 'test' ? 'الإشعارات شغالة ✅' : 'رسالة جديدة';
   const payload = JSON.stringify({ title: fromName, body, from: fromName, kind: kind || 'msg' });
   for (const sub of subs.slice()) {
-    webpush.sendNotification(sub, payload, { TTL: 86400, urgency: 'high' }).catch(e => {
+    webpush.sendNotification(sub, payload, { TTL: kind === 'call' ? 30 : 86400, urgency: 'high' }).catch(e => {
       if (e && (e.statusCode === 404 || e.statusCode === 410)) {
         db.push[toName] = (db.push[toName] || []).filter(x => x.endpoint !== sub.endpoint);
         saveDB();
@@ -299,7 +299,22 @@ function broadcastPresence() {
     if (v) sk.emit('presence', usersFor(v));
   }
 }
-const pubGroup = (g, viewer) => ({ id: g.id, nameEnc: (g.nameKeys && g.nameKeys[viewer]) || null, members: g.members.slice(), by: g.by, ts: g.ts });
+const gAdmins = (g) => {
+  let a = (g.admins || []).filter(n => g.members.indexOf(n) >= 0);
+  if (!a.length && !g.admins && g.members.indexOf(g.by) >= 0) a = [g.by];
+  if (!a.length && g.members.length) a = [g.members[0]];
+  return a;
+};
+const pubGroup = (g, viewer) => {
+  const k = g.nameKeys && g.nameKeys[viewer];
+  return { id: g.id, nameEnc: k ? { ciphertext: k.ciphertext, iv: k.iv, by: k.by || g.by } : null, members: g.members.slice(), admins: gAdmins(g), by: g.by, ts: g.ts };
+};
+const cleanKeys = (keys, g) => {
+  const o = {};
+  if (!keys || typeof keys !== 'object') return o;
+  for (const n of g.members) { const k = keys[n]; if (k && typeof k.ciphertext === 'string' && typeof k.iv === 'string' && k.iv.length < 40) o[n] = { ciphertext: k.ciphertext, iv: k.iv }; }
+  return o;
+};
 function emitGroup(g, ev) { for (const n of g.members) { const r = roomOf(n); if (r) io.to(r).emit(ev, pubGroup(g, n)); } }
 // ردود الفعل مشفرة: كل متفاعل بيشفر لكل عضو لوحده، والسيرفر بيوزع النسخة الخاصة بكل واحد
 function viewRx(m, viewer) {
@@ -342,7 +357,7 @@ io.on('connection', (socket) => {
       prefs: u.prefs || { pins: [], mutes: [] } });
     for (const c of db.calls) {
       if (c.to === u.username && c.status === 'ringing' && c.sdp && Date.now() - c.ts < 40000)
-        socket.emit('call:incoming', { id: c.id, from: c.from, type: c.type, sdp: c.sdp });
+        socket.emit('call:incoming', { id: c.id, from: c.from, type: c.type, sdp: c.sdp, ice: (c.ice || []).slice() });
     }
     broadcastPresence();
   });
@@ -357,7 +372,7 @@ io.on('connection', (socket) => {
     cb && cb({ iceServers: servers, turn: turn.length > 0 });
   });
   socket.on('push:sub', (sub, cb) => {
-        if (!needAuth(cb)) return;
+    if (!needAuth(cb)) return;
     if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || sub.endpoint.length > 1000) return cb && cb({ error: 'اشتراك غير صالح' });
     db.push = db.push || {};
     const list = (db.push[me.username] = db.push[me.username] || []).filter(x => x.endpoint !== sub.endpoint);
@@ -518,8 +533,9 @@ io.on('connection', (socket) => {
     if (!m || m.deleted) return cb && cb({ error: 'الرسالة مش موجودة' });
     if (m.from !== me.username) return cb && cb({ error: 'تقدر تعدل رسايلك بس' });
     if (m.gid) {
-      const keys = data.keys;
-      if (!keys || typeof keys !== 'object') return cb && cb({ error: 'تعديل غير صالح' });
+      const g0 = db.groups.find(x => x.id === m.gid);
+      const keys = g0 ? cleanKeys(data.keys, g0) : null;
+      if (!keys || !Object.keys(keys).length) return cb && cb({ error: 'تعديل غير صالح' });
       m.keys = keys;
     } else {
       if (typeof data.ciphertext !== 'string' || typeof data.iv !== 'string') return cb && cb({ error: 'تعديل غير صالح' });
@@ -578,9 +594,10 @@ io.on('connection', (socket) => {
     if (members.length < 2) return cb && cb({ error: 'اختار عضو واحد على الأقل' });
     if (members.length > 30) return cb && cb({ error: 'أقصى عدد 30 عضو' });
     const nameKeys = {};
-    for (const n of members) if (okBlob(nk[n])) nameKeys[n] = { ciphertext: nk[n].ciphertext, iv: nk[n].iv };
+    for (const n of members) if (okBlob(nk[n])) nameKeys[n] = { ciphertext: nk[n].ciphertext, iv: nk[n].iv, by: me.username };
     if (!nameKeys[me.username]) return cb && cb({ error: 'اكتب اسم للجروب' });
-    const g = { id: id(), name: '', nameKeys, members, by: me.username, ts: Date.now() };
+    const now0 = Date.now(), joined = {}; members.forEach(n => { joined[n] = now0; });
+    const g = { id: id(), name: '', nameKeys, members, admins: [me.username], joined, by: me.username, ts: now0 };
     db.groups.push(g); saveDB();
     for (const n of g.members) { if (n === me.username) continue; const r = roomOf(n); if (r) io.to(r).emit('group:new', pubGroup(g, n)); }
     cb && cb({ ok: true, group: pubGroup(g, me.username) });
@@ -589,20 +606,86 @@ io.on('connection', (socket) => {
     if (!needAuth(cb)) return;
     cb(db.groups.filter(g => g.members.indexOf(me.username) >= 0).map(g => pubGroup(g, me.username)));
   });
+  // إخراج عضو من الجروب (خروج أو طرد): بنمسح مفاتيحه من الرسايل القديمة وبيتشال من اللي بيستلموا الجديد
+  const dropMember = (g, n) => {
+    g.members = g.members.filter(x => x !== n);
+    if (g.nameKeys) delete g.nameKeys[n];
+    if (g.joined) delete g.joined[n];
+    g.admins = gAdmins(g).filter(x => x !== n);
+    if (!g.admins.length && g.members.length) g.admins = [g.members[0]];
+    for (const m of db.messages) if (m.gid === g.id && m.keys) delete m.keys[n];
+    const u = db.users.find(x => x.username === n);
+    if (u) io.to('user:' + u.id).emit('group:removed', { id: g.id });
+    if (!g.members.length) { db.groups = db.groups.filter(x => x.id !== g.id); db.messages = db.messages.filter(m => m.gid !== g.id); }
+  };
   socket.on('group:leave', (gid, cb) => {
     if (!needAuth(cb)) return;
     const g = db.groups.find(x => x.id === gid);
-    if (!g) return cb && cb({ error: 'الجروب مش موجود' });
-    g.members = g.members.filter(n => n !== me.username); saveDB();
+    if (!g || g.members.indexOf(me.username) < 0) return cb && cb({ error: 'الجروب مش موجود' });
+    dropMember(g, me.username); saveDB();
     emitGroup(g, 'group:update');
     cb && cb({ ok: true });
+  });
+  const adminOf = (gid, cb) => {
+    const g = db.groups.find(x => x.id === gid);
+    if (!g || g.members.indexOf(me.username) < 0) { cb && cb({ error: 'الجروب مش موجود' }); return null; }
+    if (gAdmins(g).indexOf(me.username) < 0) { cb && cb({ error: 'الأدمن بس يقدر يعمل كده' }); return null; }
+    return g;
+  };
+  socket.on('group:add', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = adminOf(d && d.gid, cb); if (!g) return;
+    const wanted = Array.from(new Set(Array.isArray(d.members) ? d.members : [])).filter(n => typeof n === 'string' && db.users.some(u => u.username === n) && g.members.indexOf(n) < 0);
+    if (!wanted.length) return cb && cb({ error: 'اختار عضو جديد' });
+    if (g.members.length + wanted.length > 30) return cb && cb({ error: 'أقصى عدد 30 عضو' });
+    const nk = d.nameKeys || {};
+    for (const n of wanted) if (!okBlob(nk[n])) return cb && cb({ error: 'التشفير مش جاهز لـ ' + n });
+    g.nameKeys = g.nameKeys || {}; g.joined = g.joined || {}; g.admins = gAdmins(g);
+    const now0 = Date.now();
+    for (const n of wanted) { g.members.push(n); g.nameKeys[n] = { ciphertext: nk[n].ciphertext, iv: nk[n].iv, by: me.username }; g.joined[n] = now0; }
+    saveDB();
+    for (const n of g.members) { const r = roomOf(n); if (r) io.to(r).emit(wanted.indexOf(n) >= 0 ? 'group:new' : 'group:update', pubGroup(g, n)); }
+    cb && cb({ ok: true, group: pubGroup(g, me.username) });
+  });
+  socket.on('group:remove', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = adminOf(d && d.gid, cb); if (!g) return;
+    const n = d.username;
+    if (n === me.username) return cb && cb({ error: 'للخروج استخدم زر مغادرة الجروب' });
+    if (g.members.indexOf(n) < 0) return cb && cb({ error: 'مش عضو في الجروب' });
+    dropMember(g, n); saveDB();
+    emitGroup(g, 'group:update');
+    cb && cb({ ok: true, group: pubGroup(g, me.username) });
+  });
+  socket.on('group:admin', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = adminOf(d && d.gid, cb); if (!g) return;
+    const n = d.username;
+    if (g.members.indexOf(n) < 0) return cb && cb({ error: 'مش عضو في الجروب' });
+    let a = gAdmins(g);
+    if (d.on) { if (a.indexOf(n) < 0) a.push(n); }
+    else { a = a.filter(x => x !== n); if (!a.length) return cb && cb({ error: 'لازم يفضل أدمن واحد على الأقل' }); }
+    g.admins = a; saveDB();
+    emitGroup(g, 'group:update');
+    cb && cb({ ok: true, group: pubGroup(g, me.username) });
+  });
+  socket.on('group:rename', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = adminOf(d && d.gid, cb); if (!g) return;
+    const nk = d.nameKeys || {};
+    for (const n of g.members) if (!okBlob(nk[n])) return cb && cb({ error: 'التشفير مش جاهز لـ ' + n });
+    g.nameKeys = {};
+    for (const n of g.members) g.nameKeys[n] = { ciphertext: nk[n].ciphertext, iv: nk[n].iv, by: me.username };
+    saveDB();
+    emitGroup(g, 'group:update');
+    cb && cb({ ok: true, group: pubGroup(g, me.username) });
   });
   socket.on('gmsg', (data, cb) => {
     if (!needAuth(cb)) return;
     const g = db.groups.find(x => x.id === (data && data.gid));
     if (!g || g.members.indexOf(me.username) < 0) return cb && cb({ error: 'الجروب مش موجود' });
-    const keys = (data && data.keys) || {};
-    if (typeof keys !== 'object') return cb && cb({ error: 'رسالة غير صالحة' });
+    const keys = cleanKeys(data && data.keys, g);
+    if (!Object.keys(keys).length) return cb && cb({ error: 'رسالة غير صالحة' });
     const m = { id: id(), gid: g.id, from: me.username, keys, ts: Date.now(), deleted: false };
     db.messages.push(m); saveDB();
     for (const n of g.members) {
@@ -620,35 +703,53 @@ io.on('connection', (socket) => {
     if (!needAuth(cb)) return;
     const g = db.groups.find(x => x.id === gid);
     if (!g || g.members.indexOf(me.username) < 0) return cb && cb([]);
-    cb(db.messages.filter(m => m.gid === gid).map(m => {
+    const jt = (g.joined && g.joined[me.username]) || 0;
+    // العضو الجديد مبيشوفش الرسايل القديمة (ما اتشفرتلوش)
+    cb(db.messages.filter(m => m.gid === gid && ((m.keys && m.keys[me.username]) || (m.deleted && m.ts >= jt))).map(m => {
       const k = m.keys && m.keys[me.username];
       return { id: m.id, gid: m.gid, from: m.from, ts: m.ts, deleted: !!m.deleted, edited: !!m.edited, reactions: viewRx(m, me.username),
                ciphertext: k ? k.ciphertext : null, iv: k ? k.iv : null };
     }));
   });
 
-  // الحالات (نص أو صورة، تختفي بعد 24 ساعة)
+  // الحالات: مشفرة طرف-لطرف. المحتوى بيتشفر بمفتاح عشوائي، والمفتاح بيتشفر لكل مستخدم لوحده (زي الرسايل)
   socket.on('status:add', (data, cb) => {
     if (!needAuth(cb)) return;
-    const kind = data.kind === 'image' ? 'image' : data.kind === 'video' ? 'video' : 'text';
-    if (kind === 'video' && !(typeof data.fid === 'string' && /^[a-f0-9]{8,40}$/.test(data.fid))) return cb && cb({ error: 'فيديو غير صالح' });
-    const s = { id: id(), user: me.username, kind,
-                text: String(data.text || '').slice(0, 500), bg: data.bg || '#075e54', image: kind === 'image' ? (data.image || null) : null,
-                fid: kind === 'video' ? data.fid : null, mime: kind === 'video' ? String(data.mime || 'video/mp4').slice(0, 60) : null,
-                ts: Date.now(), views: [] };
+    data = data || {};
+    const body = data.body, keys = data.keys;
+    if (!body || typeof body.ciphertext !== 'string' || typeof body.iv !== 'string' || body.ciphertext.length > 3e6 || body.iv.length > 40 || !keys || typeof keys !== 'object')
+      return cb && cb({ error: 'حالة غير صالحة. حدّث الصفحة وجرب تاني' });
+    const clean = {}; let n = 0;
+    for (const name of Object.keys(keys)) {
+      if (n >= 300) break;
+      if (!db.users.some(u => u.username === name) || !okBlob(keys[name])) continue;
+      clean[name] = { ciphertext: keys[name].ciphertext, iv: keys[name].iv }; n++;
+    }
+    if (!clean[me.username]) return cb && cb({ error: 'التشفير مش جاهز' });
+    const fid = (typeof data.fid === 'string' && /^[a-f0-9]{8,40}$/.test(data.fid)) ? data.fid : null;
+    const s = { id: id(), user: me.username, enc: { ciphertext: body.ciphertext, iv: body.iv }, keys: clean, fid, ts: Date.now(), views: [] };
     db.statuses.push(s); saveDB();
     cb && cb({ ok: true, id: s.id });
     io.emit('status:new');
   });
   socket.on('status:list', (cb) => {
     if (!needAuth(cb)) return;
-    const fresh = db.statuses.filter(s => Date.now() - s.ts < 24 * 3600 * 1000);
-    cb(fresh.map(s => ({ ...s, mine: s.user === me.username })));
+    const out = [];
+    for (const s of db.statuses) {
+      if (Date.now() - s.ts >= 24 * 3600 * 1000) continue;
+      const mine = s.user === me.username;
+      if (s.enc) {
+        const k = s.keys && s.keys[me.username];
+        if (!k) continue;
+        out.push({ id: s.id, user: s.user, ts: s.ts, mine, enc: s.enc, key: k, by: s.user, views: mine ? s.views : [], seen: s.views.indexOf(me.username) >= 0 });
+      } else out.push(Object.assign({}, s, { mine, seen: s.views.indexOf(me.username) >= 0 }));  // حالات قديمة (v15) غير مشفرة، بتختفي خلال 24 ساعة
+    }
+    cb(out);
   });
   socket.on('status:view', (sid) => {
     if (!me) return;
     const s = db.statuses.find(x => x.id === sid);
-    if (s && s.user !== me.username && !s.views.includes(me.username)) { s.views.push(me.username); saveDB(); }
+    if (s && s.user !== me.username && (!s.enc || (s.keys && s.keys[me.username])) && !s.views.includes(me.username)) { s.views.push(me.username); saveDB(); }
   });
   socket.on('status:delete', (sid, cb) => {
     if (!needAuth(cb)) return;
@@ -662,7 +763,7 @@ io.on('connection', (socket) => {
     if (!me) return;
     const t = db.users.find(x => x.username === data.to);
     if (!t) return;
-    const call = { id: id(), from: me.username, to: t.username, type: data.type === 'video' ? 'video' : 'audio', status: 'ringing', ts: Date.now(), duration: 0, sdp: data.sdp };
+    const call = { id: id(), from: me.username, to: t.username, type: data.type === 'video' ? 'video' : 'audio', status: 'ringing', ts: Date.now(), duration: 0, sdp: data.sdp, ice: [] };
     db.calls.push(call); saveDB();
     io.to('user:' + t.id).emit('call:incoming', { id: call.id, from: me.username, type: call.type, sdp: data.sdp });
     socket.emit('call:ringing', { id: call.id });
@@ -670,7 +771,7 @@ io.on('connection', (socket) => {
     // لو محدش رد خلال 45 ثانية: فايتة
     setTimeout(() => {
       if (call.status !== 'ringing') return;
-      call.status = 'missed'; delete call.sdp; saveDB();
+      call.status = 'missed'; delete call.sdp; delete call.ice; saveDB();
       io.to('user:' + me.id).emit('call:end', { id: call.id, reason: 'missed' });
       io.to('user:' + t.id).emit('call:end', { id: call.id, reason: 'missed' });
       sendPush(t.username, me.username, 'missed');
@@ -680,20 +781,22 @@ io.on('connection', (socket) => {
   socket.on('call:answer', (data) => {
     const c = findCall(data.id); if (!me || !c) return;
     if (c.to !== me.username) return;
-    c.status = 'active'; c.startedAt = Date.now(); delete c.sdp; saveDB();
+    c.status = 'active'; c.startedAt = Date.now(); delete c.sdp; delete c.ice; saveDB();
     const o = db.users.find(x => x.username === c.from);
     if (o) io.to('user:' + o.id).emit('call:answer', { id: c.id, sdp: data.sdp });
   });
   socket.on('call:ice', (data) => {
     const c = findCall(data && data.id); if (!me || !c) return;
     if (c.from !== me.username && c.to !== me.username) return;
+    // لو المستلم لسه مفتحش التطبيق (إشعار)، بنحتفظ بمرشحات الاتصال ونديها له أول ما يدخل
+    if (c.status === 'ringing' && c.from === me.username && data.candidate && (c.ice = c.ice || []).length < 60) c.ice.push(data.candidate);
     const other = db.users.find(x => x.username === (c.from === me.username ? c.to : c.from));
     if (other) io.to('user:' + other.id).emit('call:ice', { id: c.id, candidate: data.candidate });
   });
   socket.on('call:end', (data) => {
     const c = findCall(data && data.id); if (!me || !c) return;
     if (c.from !== me.username && c.to !== me.username) return;
-    delete c.sdp;
+    delete c.sdp; delete c.ice;
     if (c.status === 'active' && c.startedAt) c.duration = Math.round((Date.now() - c.startedAt) / 1000);
     c.status = data.reason === 'rejected' ? 'rejected' : (c.status === 'ringing' ? 'missed' : 'ended');
     saveDB();
