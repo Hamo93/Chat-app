@@ -1,6 +1,6 @@
 {
   "name": "wasel",
-  "version": "6.0.0",
+  "version": "10.0.0",
   "description": "Wasel messaging app",
   "main": "server.js",
   "scripts": {
@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "pg": "^8.11.0",
-    "socket.io": "^4.7.5"
+    "socket.io": "^4.7.5",
+    "web-push": "^3.6.7"
   }
 }
