@@ -4,11 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>واصل</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0b141a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2300a884%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2220%22 text-anchor=%22middle%22 fill=%22white%22%3E%D9%88%3C/text%3E%3C/svg%3E">
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Tahoma,Arial,sans-serif}
 :root{--bg:#0b141a;--panel:#111b21;--panel2:#202c33;--hover:#2a3942;--accent:#00a884;--text:#e9edef;--muted:#8696a0;--bubble-out:#005c4b;--bubble-in:#202c33;--danger:#ea0038}
-html,body{height:100%;background:var(--bg);color:var(--text);overflow:hidden}
+html,body{height:100%;height:100dvh;background:var(--bg);color:var(--text);overflow:hidden}
 button{cursor:pointer;border:none;border-radius:8px;font-size:15px}
 input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(--text);padding:10px 14px;font-size:15px;outline:none}
 .hidden{display:none!important}
@@ -130,6 +134,19 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
   #messages{padding:12px 4%}
   .msg{max-width:82%}
 }
+#side-header{padding-top:max(10px,env(safe-area-inset-top))}
+#btn-backup,#btn-logout{display:none}
+.set-row{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-bottom:1px solid var(--panel2);text-align:right}
+.set-row b{font-size:15px}
+.set-row .hint{font-size:12.5px;color:var(--muted)}
+.set-row input{background:var(--panel2);border:none;color:var(--text);padding:10px;border-radius:8px;font-size:15px}
+#settings-modal .box{max-height:86vh;overflow:auto;width:min(380px,92vw)}
+#settings-modal .box button{padding:9px 14px}
+.set-row button.alt{background:var(--panel2);color:var(--text)}
+.set-row button.danger{background:var(--danger)}
+#messages{scroll-behavior:smooth;overscroll-behavior:contain}
+#side-list{overscroll-behavior:contain}
+button:active{opacity:.8}
 </style>
 </head>
 <body>
@@ -137,7 +154,7 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
 <div id="auth-screen">
   <div class="auth-box">
     <h1>واصل</h1>
-    <div class="tag">مراسلة عربية مشفّرة طرف-لطرف · إصدار 6</div>
+    <div class="tag">مراسلة عربية مشفّرة طرف-لطرف · إصدار 10</div>
     <div class="err" id="auth-err"></div>
     <input id="auth-user" placeholder="اسم المستخدم" autocomplete="username">
     <input id="auth-pass" type="password" placeholder="كلمة السر" autocomplete="current-password">
@@ -154,6 +171,7 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
       <div class="avatar" id="me-avatar"></div>
       <div class="me" id="me-name"></div>
       <button class="icon-btn" id="btn-new-chat" title="محادثة جديدة">✎</button>
+      <button class="icon-btn" id="btn-settings" title="الإعدادات">⚙️</button>
       <button class="icon-btn" id="btn-backup" title="نسخة احتياطية للمفتاح">🔑</button>
       <button class="icon-btn" id="btn-logout" title="خروج">⏻</button>
     </div>
@@ -239,6 +257,24 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
   </div>
 </div>
 
+<!-- الإعدادات -->
+<div id="settings-modal" class="modal hidden">
+  <div class="box">
+    <h3>الإعدادات</h3>
+    <div class="set-row"><b>الحساب</b><div class="hint" id="set-user"></div></div>
+    <div class="set-row"><b>🔔 الإشعارات</b><div class="hint" id="set-push"></div>
+      <button id="set-push-btn">تفعيل</button><button class="alt" id="set-push-test">جرّب إشعار</button></div>
+    <div class="set-row"><b>🔑 نسخة المفتاح الاحتياطية</b><div class="hint">لو غيرت الموبايل، بتحتاجها عشان ترجع رسايلك القديمة.</div><button class="alt" id="set-backup">افتح</button></div>
+    <div class="set-row"><b>تغيير كلمة السر</b>
+      <input id="set-old" type="password" placeholder="كلمة السر الحالية" autocomplete="current-password">
+      <input id="set-new" type="password" placeholder="كلمة السر الجديدة" autocomplete="new-password">
+      <button class="alt" id="set-pass">تغيير</button></div>
+    <div class="set-row"><button class="danger" id="set-logout">تسجيل الخروج</button></div>
+    <div class="hint" style="margin:10px 0">واصل · إصدار 10</div>
+    <button class="alt" style="background:var(--panel2);color:var(--text)" id="set-close">إغلاق</button>
+  </div>
+</div>
+
 <!-- إضافة حالة -->
 <div id="add-status-modal" class="modal hidden">
   <div class="box">
@@ -248,9 +284,11 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
     <div style="display:flex;gap:8px;justify-content:center">
       <button id="st-publish">نشر</button>
       <button id="st-image-btn" style="background:var(--panel2);color:var(--text)">🖼️ صورة</button>
+      <button id="st-video-btn" style="background:var(--panel2);color:var(--text)">🎬 فيديو</button>
       <button style="background:var(--panel2);color:var(--text)" onclick="document.getElementById('add-status-modal').classList.add('hidden')">إلغاء</button>
     </div>
     <input type="file" id="st-image-input" accept="image/*" class="hidden">
+    <input type="file" id="st-video-input" accept="video/*" class="hidden">
   </div>
 </div>
 
@@ -425,6 +463,82 @@ $('#btn-backup').onclick=async()=>{
   createBackupFlow(state.socket, !!(r&&r.backup));
 };
 
+
+/* ---------- الإشعارات ---------- */
+function b64ToU8(b){ const p='='.repeat((4-b.length%4)%4); const r=atob((b+p).replace(/-/g,'+').replace(/_/g,'/')); return Uint8Array.from(r,c=>c.charCodeAt(0)); }
+async function doSubscribe(socket){
+  const reg = await navigator.serviceWorker.ready;
+  const k = await (await fetch('/api/vapid')).json();
+  if(!k.key) return false;
+  let sub = await reg.pushManager.getSubscription();
+  if(!sub) sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64ToU8(k.key)});
+  socket.emit('push:sub', sub.toJSON());
+  return true;
+}
+async function setupPush(socket){
+  try{
+    if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+    await navigator.serviceWorker.register('/sw.js');
+    const k = await (await fetch('/api/vapid')).json();
+    if(!k.key) return;
+    if(Notification.permission==='granted'){ await doSubscribe(socket); return; }
+    if(Notification.permission==='denied') return;
+    const b=document.createElement('div');
+    b.style.cssText='position:fixed;bottom:12px;left:12px;right:12px;z-index:9999;background:#00a884;color:#fff;padding:12px 14px;border-radius:12px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:15px';
+    b.innerHTML='<span>🔔 فعّل الإشعارات عشان توصلك الرسايل</span><button style="background:#fff;color:#00a884;padding:8px 14px;font-weight:bold">تفعيل</button><button style="background:transparent;color:#fff;padding:8px">✕</button>';
+    const [on,no]=b.querySelectorAll('button');
+    on.onclick=async()=>{ try{ const r=await Notification.requestPermission(); if(r==='granted'){ await doSubscribe(socket); toast('الإشعارات اشتغلت ✅'); } }catch(e){ toast('تعذر تفعيل الإشعارات'); } b.remove(); };
+    no.onclick=()=>b.remove();
+    document.body.appendChild(b);
+  }catch(e){ console.warn('push setup', e); }
+}
+
+
+/* ---------- الإعدادات ---------- */
+async function pushState(){
+  if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+  if(Notification.permission==='denied') return 'denied';
+  if(Notification.permission!=='granted') return 'off';
+  try{ const reg=await navigator.serviceWorker.getRegistration(); const sub=reg && await reg.pushManager.getSubscription(); return sub?'on':'off'; }catch(e){ return 'off'; }
+}
+async function refreshSettings(){
+  $('#set-user').textContent='داخل باسم: '+state.me;
+  const st=await pushState(); const t=$('#set-push'), b=$('#set-push-btn'), x=$('#set-push-test');
+  b.classList.remove('hidden'); x.classList.add('hidden');
+  if(st==='on'){ t.textContent='شغالة على الجهاز ده ✅'; b.textContent='إيقاف'; x.classList.remove('hidden'); }
+  else if(st==='denied'){ t.textContent='مقفولة من إعدادات المتصفح. افتح إعدادات الموقع وسمح بالإشعارات.'; b.classList.add('hidden'); }
+  else if(st==='unsupported'){ t.textContent='المتصفح ده مش بيدعم الإشعارات. على آيفون: ضيف واصل للشاشة الرئيسية الأول.'; b.classList.add('hidden'); }
+  else { t.textContent='مقفولة على الجهاز ده'; b.textContent='تفعيل'; }
+}
+$('#btn-settings').onclick=()=>{ $('#settings-modal').classList.remove('hidden'); refreshSettings(); };
+$('#set-close').onclick=()=>$('#settings-modal').classList.add('hidden');
+$('#set-backup').onclick=()=>{ $('#settings-modal').classList.add('hidden'); $('#btn-backup').onclick(); };
+$('#set-logout').onclick=()=>$('#btn-logout').onclick();
+$('#set-push-btn').onclick=async()=>{
+  try{
+    const st=await pushState();
+    if(st==='on'){
+      const reg=await navigator.serviceWorker.getRegistration(); const sub=reg && await reg.pushManager.getSubscription();
+      if(sub){ state.socket.emit('push:unsub', sub.endpoint); await sub.unsubscribe(); }
+    }else{
+      const r=await Notification.requestPermission();
+      if(r!=='granted'){ toast('لازم توافق على الإشعارات'); return refreshSettings(); }
+      await navigator.serviceWorker.register('/sw.js');
+      if(!await doSubscribe(state.socket)) toast('الإشعارات مش متاحة على السيرفر');
+    }
+  }catch(e){ toast('تعذر تغيير الإشعارات'); }
+  refreshSettings();
+};
+$('#set-push-test').onclick=()=>state.socket.emit('push:test', r=>toast(r&&r.ok?'اتبعت إشعار تجريبي':((r&&r.error)||'فشل')));
+$('#set-pass').onclick=()=>{
+  const o=$('#set-old').value, n=$('#set-new').value;
+  if(!o||!n) return toast('اكتب كلمتين السر');
+  state.socket.emit('pass:change',{old:o,new:n}, r=>{
+    if(r&&r.ok){ $('#set-old').value=''; $('#set-new').value=''; toast('كلمة السر اتغيرت ✅'); }
+    else toast((r&&r.error)||'فشل التغيير');
+  });
+};
+
 /* ---------- تشغيل التطبيق ---------- */
 async function startApp(token, username){
   state.token=token; state.me=username;
@@ -437,6 +551,7 @@ async function startApp(token, username){
     try{ await setupKeys(socket, username); }
     catch(e){ toast('متصفحك مش بيدعم التشفير — حدّث المتصفح'); }
     if(state.keyPair) socket.emit('pubkey', state.keyPair.publicKeyJwk);
+    socket.emit('ice:get', ic=>{ if(ic&&ic.iceServers) RTC_CONF.iceServers=ic.iceServers; });
     socket.emit('users', renderChats);
     // حمّل آخر رسالة لكل محادثة عشان تظهر في القائمة
     socket.emit('users', us=>{ us.filter(u=>u.username!==username).forEach(u=>{
@@ -457,6 +572,7 @@ async function startApp(token, username){
   socket.on('typing', d=>{ if(d.from===state.peer){ $('#typing-bar').textContent='بيكتب…'; clearTimeout(state._tt); state._tt=setTimeout(()=>$('#typing-bar').textContent='',1800);} markTyping(d.from); });
   socket.on('status:new', ()=>{ if(state.tab==='status') loadStatuses(); });
   bindCallEvents(socket);
+  setupPush(socket);
 }
 function markTyping(from){ const el=document.querySelector('.chat-item[data-name="'+CSS.escape(from)+'"] .last'); if(el && !el.dataset.orig) el.dataset.orig=el.textContent; if(el){ el.textContent='بيكتب…'; setTimeout(()=>{ if(el.isConnected) el.textContent=el.dataset.orig||''; },1800); } }
 
@@ -737,7 +853,7 @@ async function sendFiles(files){
         if(f.size > MAX_FILE){ tip.textContent='«'+(f.name||'الملف')+'» أكبر من 8 ميجا'; setTimeout(function(){tip.remove();},2600); continue; }
         const att = await uploadAttachment(f, peer);
         const sent = await sendPayload((i===files.length-1 && caption) ? {att:att, t:caption} : {att:att}, peer);
-        tip.textContent = sent ? 'اتبعت ✅' : 'المرفق اترفع بس الرسالة متبعتتش';
+                tip.textContent = sent ? 'اتبعت ✅' : 'المرفق اترفع بس الرسالة متبعتتش';
         setTimeout(function(){tip.remove();}, sent?1100:2600);
       }catch(e){
         tip.textContent = (e.message==='big') ? 'الملف أكبر من 8 ميجا' : 'الملف متبعتش، جرب تاني';
@@ -774,6 +890,22 @@ $('#bg-pick').innerHTML = BGS.map((c,i)=>'<div data-c="'+c+'" style="background:
 document.querySelectorAll('#bg-pick div').forEach(d=>d.onclick=()=>{ document.querySelectorAll('#bg-pick div').forEach(x=>x.classList.remove('sel')); d.classList.add('sel'); pickedBg=d.dataset.c; stImage=null; });
 $('#st-image-btn').onclick=()=>$('#st-image-input').click();
 $('#st-image-input').onchange=e=>{ const f=e.target.files[0]; if(f) resizeImage(f, d=>{ stImage=d; toast('الصورة اتجهزت — دوس نشر'); }); e.target.value=''; };
+$('#st-video-btn').onclick=()=>$('#st-video-input').click();
+$('#st-video-input').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  if(f.size>8*1024*1024){ toast('الفيديو أكبر من 8 ميجا. اختار فيديو أقصر (حوالي 15 ثانية)'); return; }
+  toast('بيترفع الفيديو…');
+  try{
+    const r=await fetch('/api/file',{method:'POST',headers:{'Content-Type':'application/octet-stream','x-token':state.token,'x-recipient':'*','x-name':encodeURIComponent(f.name||'video'),'x-mime':encodeURIComponent(f.type||'video/mp4')},body:f});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||'upload');
+    const text=$('#st-text').value.trim();
+    state.socket.emit('status:add',{kind:'video',fid:d.id,mime:f.type||'video/mp4',text},x=>{
+      if(x&&x.ok){ $('#add-status-modal').classList.add('hidden'); $('#st-text').value=''; loadStatuses(); toast('الفيديو اتنشر ✅'); }
+      else toast((x&&x.error)||'النشر فشل');
+    });
+  }catch(err){ toast('رفع الفيديو فشل: '+(err.message||'جرب تاني')); }
+};
 $('#st-publish').onclick=()=>{
   const text=$('#st-text').value.trim();
   if(!text && !stImage){ toast('اكتب حاجة أو اختار صورة'); return; }
@@ -816,6 +948,16 @@ function showStatus(){
   const av=$('#sv-avatar'); av.textContent=initial(s.user); av.style.background=colorFor(s.user);
   const body=$('#sv-body');
   if(s.kind==='image'){ body.innerHTML=''; const im=document.createElement('img'); im.src=s.image; body.appendChild(im); if(s.text){ const c=document.createElement('div'); c.style.marginTop='10px'; c.textContent=s.text; body.appendChild(c);} }
+  else if(s.kind==='video'){
+    body.innerHTML='<div style="color:var(--muted)">بيحمّل الفيديو…</div>';
+    const myIdx=svIdx;
+    fetch('/api/file/'+encodeURIComponent(s.fid),{headers:{'x-token':state.token}}).then(r=>{ if(!r.ok) throw 0; return r.arrayBuffer(); }).then(buf=>{
+      if(svList[svIdx]!==s) return;
+      const url=URL.createObjectURL(new Blob([buf],{type:s.mime||'video/mp4'}));
+      body.innerHTML=''; const v=document.createElement('video'); v.src=url; v.controls=true; v.autoplay=true; v.playsInline=true; v.style.cssText='max-width:100%;max-height:65vh;border-radius:12px';
+      body.appendChild(v); if(s.text){ const c=document.createElement('div'); c.style.marginTop='10px'; c.textContent=s.text; body.appendChild(c); }
+    }).catch(()=>{ body.innerHTML='<div style="color:var(--muted)">⚠️ الفيديو مش متاح</div>'; });
+  }
   else body.innerHTML='<div class="txt-card" style="background:'+esc(s.bg)+'">'+esc(s.text)+'</div>';
   const mine = s.user===state.me;
   $('#sv-delete').classList.toggle('hidden', !mine);
@@ -851,19 +993,21 @@ function loadCalls(){
 /* ---------- المكالمات (WebRTC) ---------- */
 let pc=null, localStream=null, callTimerInt=null, callSeconds=0;
 const RTC_CONF={ iceServers:[{urls:'stun:stun.l.google.com:19302'}] };
+let pendingIce=[];
 function bindCallEvents(socket){
     socket.on('call:incoming', d=>{
     if(state.call){ socket.emit('call:end',{id:d.id,reason:'busy'}); return; }
     state.call={ id:d.id, peer:d.from, type:d.type, incoming:true, sdp:d.sdp };
     showCallUI('مكالمة '+(d.type==='video'?'فيديو':'صوتية')+' واردة…', true);
   });
-  socket.on('call:ringing', d=>{ if(state.call){ state.call.id=d.id; $('#call-status').textContent='بيرن…'; } });
+  socket.on('call:ringing', d=>{ if(state.call){ state.call.id=d.id; $('#call-status').textContent='بيرن…'; (state.call.outQ||[]).forEach(c=>socket.emit('call:ice',{id:d.id,candidate:c})); state.call.outQ=[]; } });
   socket.on('call:answer', async d=>{
     if(!state.call || !pc) return;
     await pc.setRemoteDescription(d.sdp);
+    pendingIce.splice(0).forEach(x=>pc.addIceCandidate(x).catch(()=>{}));
     startCallTimer();
   });
-  socket.on('call:ice', d=>{ if(pc && d.candidate) pc.addIceCandidate(d.candidate).catch(()=>{}); });
+  socket.on('call:ice', d=>{ if(!d.candidate) return; if(pc && pc.remoteDescription) pc.addIceCandidate(d.candidate).catch(()=>{}); else pendingIce.push(d.candidate); });
   socket.on('call:end', d=>{ endCallUI(d.reason==='busy'?'مشغول':(d.reason==='rejected'?'المكالمة اترفضت':d.reason==='missed'?'مفيش رد':'انتهت المكالمة')); });
 }
 $('#btn-voice').onclick=()=>state.peer && startCall(state.peer,'audio');
@@ -886,6 +1030,7 @@ async function acceptCall(){
   pc = makePC();
   localStream.getTracks().forEach(t=>pc.addTrack(t, localStream));
   await pc.setRemoteDescription(c.sdp);
+  pendingIce.splice(0).forEach(x=>pc.addIceCandidate(x).catch(()=>{}));
   const ans = await pc.createAnswer();
   await pc.setLocalDescription(ans);
   state.socket.emit('call:answer', {id:c.id, sdp:ans});
@@ -893,7 +1038,8 @@ async function acceptCall(){
 }
 function makePC(){
   const p=new RTCPeerConnection(RTC_CONF);
-  p.onicecandidate=e=>{ if(e.candidate && state.call) state.socket.emit('call:ice',{id:state.call.id, candidate:e.candidate}); };
+  p.onicecandidate=e=>{ if(!e.candidate || !state.call) return; if(state.call.id) state.socket.emit('call:ice',{id:state.call.id, candidate:e.candidate}); else (state.call.outQ=state.call.outQ||[]).push(e.candidate); };
+  p.onconnectionstatechange=()=>{ if(p.connectionState==='failed' && state.call){ state.socket.emit('call:end',{id:state.call.id,reason:'ended'}); endCallUI('الاتصال فشل (الشبكة مش سامحة). جرب واي فاي أو ابعتلي أضيف TURN'); } };
   p.ontrack=e=>{
     const stream=e.streams[0];
     if(state.call && state.call.type==='video'){ const v=$('#remote-video'); v.srcObject=stream; v.classList.remove('hidden'); }
@@ -943,7 +1089,7 @@ function startCallTimer(){
   callTimerInt=setInterval(()=>{ callSeconds++; const m=String(Math.floor(callSeconds/60)).padStart(2,'0'), s=String(callSeconds%60).padStart(2,'0'); $('#call-timer').textContent=m+':'+s; },1000);
 }
 function endCallUI(note){
-  clearInterval(callTimerInt); callSeconds=0;
+  clearInterval(callTimerInt); callSeconds=0; pendingIce=[];
   if(localStream){ localStream.getTracks().forEach(t=>t.stop()); localStream=null; }
   if(pc){ pc.close(); pc=null; }
   $('#remote-video').classList.add('hidden'); $('#local-video').classList.add('hidden');
