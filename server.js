@@ -1,10 +1,29 @@
-// واصل v6 — سيرفر المراسلة (Node.js + Socket.IO) — مرفقات: صور وملفات
+// واصل v10 — سيرفر المراسلة (Node.js + Socket.IO) — مرفقات: صور وملفات
 // التشفير طرف-لطرف يحصل في المتصفح؛ السيرفر يخزّن ويمرّر نصوصًا مشفّرة فقط.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
+
+// ---------- الإشعارات (Web Push) ----------
+// مفاتيح VAPID بتتولد أوتوماتيك أول مرة وتتخزن في قاعدة البيانات (مش لازم تعمل حاجة).
+// لو حبيت تحط مفاتيحك: VAPID_PUBLIC_KEY و VAPID_PRIVATE_KEY في Railway Variables وهتتستخدم بدل الأوتوماتيك.
+let webpush = null;
+let VAPID_PUBLIC = '';
+function initPush() {
+  try {
+    webpush = require('web-push');
+    let pub = (process.env.VAPID_PUBLIC_KEY || '').trim(), priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+    if (!pub || !priv) {
+      if (!db.vapid) { db.vapid = webpush.generateVAPIDKeys(); saveDB(); console.log('اتولدت مفاتيح الإشعارات'); }
+      pub = db.vapid.publicKey; priv = db.vapid.privateKey;
+    }
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@example.com', pub, priv);
+    VAPID_PUBLIC = pub;
+    console.log('الإشعارات شغالة');
+  } catch (e) { console.error('تعذر تشغيل الإشعارات:', e.message); webpush = null; }
+}
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
@@ -13,7 +32,7 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 // ---------- التخزين ----------
 // لو DATABASE_URL موجود: بنخزن كل حاجة في Postgres (Neon) فتفضل بعد النوم/إعادة التشغيل.
 // لو مش موجود: ملف JSON محلي (للتجربة على الجهاز بس).
-const EMPTY = () => ({ users: [], sessions: {}, messages: [], statuses: [], calls: [] });
+const EMPTY = () => ({ users: [], sessions: {}, messages: [], statuses: [], calls: [], push: {} });
 let db = EMPTY();
 let pool = null;
 if (process.env.DATABASE_URL) {
@@ -80,6 +99,12 @@ function toBuf(d) {
   if (d instanceof Uint8Array) return Buffer.from(d);
   if (typeof d === 'string') return Buffer.from(d.replace(/^\\x/, ''), 'hex');
   return Buffer.from(d);
+}
+async function deleteFile(fid) {
+  try {
+    if (pool) await pool.query('DELETE FROM wasel_files WHERE id = $1', [fid]);
+    else { fs.unlinkSync(path.join(FILES_DIR, fid)); fs.unlinkSync(path.join(FILES_DIR, fid + '.json')); }
+  } catch (e) {}
 }
 async function loadFile(fid) {
   if (pool) {
@@ -153,6 +178,10 @@ function readBody(req) {
 }
 const server = http.createServer(async (req, res) => {
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+  if (req.method === 'GET' && req.url === '/sw.js') { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); return res.end(SW_JS); }
+  if (req.method === 'GET' && req.url === '/manifest.json') { res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' }); return res.end(MANIFEST); }
+  if (req.method === 'GET' && req.url === '/icon.svg') { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(ICON_SVG); }
+  if (req.method === 'GET' && req.url === '/api/vapid') return json(200, { key: webpush ? VAPID_PUBLIC : null });
   if (req.method === 'POST' && (req.url === '/api/register' || req.url === '/api/login')) {
     const { username, password } = await readBody(req);
     if (!username || !password || username.length < 2 || password.length < 4)
@@ -175,7 +204,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && req.url === '/api/file') {
     const u = authUser(req.headers['x-token']);
     if (!u) return json(401, { error: 'جلسة غير صالحة' });
-    const to = db.users.find(x => x.username === hdr(req, 'x-recipient'));
+    const isStatus = hdr(req, 'x-recipient') === '*';   // فيديو حالة: متاح لكل المستخدمين المسجلين
+    const to = isStatus ? { username: '*' } : db.users.find(x => x.username === hdr(req, 'x-recipient'));
     if (!to) return json(400, { error: 'المستلم غير موجود' });
     let buf;
     try { buf = await readRaw(req, MAX_FILE); }
@@ -200,7 +230,7 @@ const server = http.createServer(async (req, res) => {
     const fid = req.url.split('?')[0].slice('/api/file/'.length);
     try {
       const f = await loadFile(fid);
-      if (!f || (f.owner !== u.username && f.recipient !== u.username)) return json(404, { error: 'المرفق مش موجود' });
+      if (!f || (f.owner !== u.username && f.recipient !== u.username && f.recipient !== '*')) return json(404, { error: 'المرفق مش موجود' });
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': f.data.length, 'Cache-Control': 'private, max-age=31536000, immutable' });
       return res.end(f.data);
     } catch (e) {
@@ -214,11 +244,33 @@ const server = http.createServer(async (req, res) => {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('غير موجود'); }
     const ext = path.extname(file);
-    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
-    res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+    const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.svg': 'image/svg+xml' };
+    const hh = { 'Content-Type': types[ext] || 'application/octet-stream' };
+    if (file.endsWith('sw.js')) hh['Cache-Control'] = 'no-cache';
+    res.writeHead(200, hh);
     res.end(data);
   });
 });
+
+const SW_JS = "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', e => e.waitUntil(self.clients.claim()));\nself.addEventListener('push', e => {\n  let d = {}; try { d = e.data.json(); } catch (x) {}\n  e.waitUntil((async () => {\n    const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });\n    if (cs.some(c => c.visibilityState === 'visible')) return; // التطبيق مفتوح قدامك\n    await self.registration.showNotification(d.title || 'واصل', { body: d.body || 'رسالة جديدة', tag: (d.kind === 'call' ? 'wasel-call-' : 'wasel-') + (d.from || ''), renotify: true, requireInteraction: d.kind === 'call', vibrate: d.kind === 'call' ? [300, 150, 300, 150, 300] : [100], lang: 'ar', dir: 'rtl', data: { from: d.from } });\n  })());\n});\nself.addEventListener('notificationclick', e => {\n  e.notification.close();\n  e.waitUntil((async () => {\n    const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });\n    if (cs.length) return cs[0].focus();\n    return self.clients.openWindow('/');\n  })());\n});\n";
+const MANIFEST = "{\n  \"name\": \"واصل\",\n  \"short_name\": \"واصل\",\n  \"start_url\": \"/\",\n  \"display\": \"standalone\",\n  \"background_color\": \"#0b141a\",\n  \"theme_color\": \"#0b141a\",\n  \"lang\": \"ar\",\n  \"dir\": \"rtl\",\n  \"icons\": [\n    {\n      \"src\": \"/icon.svg\",\n      \"sizes\": \"any\",\n      \"type\": \"image/svg+xml\",\n      \"purpose\": \"any\"\n    }\n  ]\n}";
+const ICON_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><rect width=\"512\" height=\"512\" rx=\"110\" fill=\"#00a884\"/><text x=\"256\" y=\"350\" font-size=\"300\" text-anchor=\"middle\" fill=\"#fff\" font-family=\"Arial\" font-weight=\"bold\">\u0648</text></svg>";
+function sendPush(toName, fromName, kind) {
+  if (!webpush) return;
+  const subs = (db.push && db.push[toName]) || [];
+  if (!subs.length) return;
+  // الرسايل مشفرة، فالإشعار مبيحتويش النص: اسم المرسل بس
+  const body = kind === 'call' ? 'مكالمة واردة 📞' : kind === 'missed' ? 'مكالمة فائتة' : kind === 'test' ? 'الإشعارات شغالة ✅' : 'رسالة جديدة';
+  const payload = JSON.stringify({ title: fromName, body, from: fromName, kind: kind || 'msg' });
+  for (const sub of subs.slice()) {
+    webpush.sendNotification(sub, payload, { TTL: 86400, urgency: 'high' }).catch(e => {
+      if (e && (e.statusCode === 404 || e.statusCode === 410)) {
+        db.push[toName] = (db.push[toName] || []).filter(x => x.endpoint !== sub.endpoint);
+        saveDB();
+      } else console.error('فشل إرسال إشعار:', e && e.statusCode, e && e.message);
+    });
+  }
+}
 
 const io = new Server(server, { maxHttpBufferSize: 8e6 });
 const online = new Map(); // userId -> socket.id
@@ -233,6 +285,7 @@ function pubUser(u) {
 // تنظيف الحالات المنتهية (أقدم من 24 ساعة)
 setInterval(() => {
   const before = db.statuses.length;
+  db.statuses.filter(s => s.fid && Date.now() - s.ts >= 24 * 3600 * 1000).forEach(s => deleteFile(s.fid));
   db.statuses = db.statuses.filter(s => Date.now() - s.ts < 24 * 3600 * 1000);
   if (db.statuses.length !== before) saveDB();
 }, 60000);
@@ -255,11 +308,52 @@ io.on('connection', (socket) => {
     }
     if (changed) saveDB();
     cb && cb({ ok: true, username: u.username });
+    for (const c of db.calls) {
+      if (c.to === u.username && c.status === 'ringing' && c.sdp && Date.now() - c.ts < 40000)
+        socket.emit('call:incoming', { id: c.id, from: c.from, type: c.type, sdp: c.sdp });
+    }
     io.emit('presence', db.users.map(pubUser));
   });
 
   const needAuth = (cb) => { if (!me) { cb && cb({ error: 'غير مسجل' }); return false; } return true; };
 
+  socket.on('ice:get', (cb) => {
+    const servers = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+    const turn = (process.env.TURN_URL || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (turn.length && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL)
+      servers.push({ urls: turn, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
+    cb && cb({ iceServers: servers, turn: turn.length > 0 });
+  });
+  socket.on('push:sub', (sub, cb) => {
+    if (!needAuth(cb)) return;
+    if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || sub.endpoint.length > 1000) return cb && cb({ error: 'اشتراك غير صالح' });
+    db.push = db.push || {};
+    const list = (db.push[me.username] = db.push[me.username] || []).filter(x => x.endpoint !== sub.endpoint);
+    list.push({ endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } });
+    db.push[me.username] = list.slice(-5);
+    saveDB(); cb && cb({ ok: true });
+  });
+  socket.on('push:test', (cb) => {
+    if (!needAuth(cb)) return;
+    const n = ((db.push && db.push[me.username]) || []).length;
+    if (!webpush || !n) return cb && cb({ error: 'مفيش جهاز مشترك في الإشعارات' });
+    sendPush(me.username, 'واصل', 'test');
+    cb && cb({ ok: true, devices: n });
+  });
+  socket.on('pass:change', (d, cb) => {
+    if (!needAuth(cb)) return;
+    if (!d || typeof d.old !== 'string' || typeof d.new !== 'string') return cb && cb({ error: 'بيانات ناقصة' });
+    if (me.passHash !== hashPass(d.old, me.salt)) return cb && cb({ error: 'كلمة السر الحالية غلط' });
+    if (d.new.length < 4) return cb && cb({ error: 'كلمة السر الجديدة قصيرة' });
+    me.salt = crypto.randomBytes(16).toString('hex'); me.passHash = hashPass(d.new, me.salt);
+    saveDB(); cb && cb({ ok: true });
+  });
+  socket.on('push:unsub', (endpoint, cb) => {
+    if (!needAuth(cb)) return;
+    db.push = db.push || {};
+    db.push[me.username] = (db.push[me.username] || []).filter(x => x.endpoint !== endpoint);
+    saveDB(); cb && cb({ ok: true });
+  });
   socket.on('users', (cb) => { if (needAuth(cb)) cb(db.users.map(pubUser)); });
 
   // رفع المفتاح العام للمستخدم (المفتاح الخاص لا يغادر جهازه أبدًا)
@@ -294,6 +388,7 @@ io.on('connection', (socket) => {
                 ts: Date.now(), delivered: online.has(to.id), read: false };
     db.messages.push(m); saveDB();
     io.to('user:' + to.id).emit('msg', m);
+    sendPush(to.username, me.username, 'msg');
     cb && cb({ ok: true, id: m.id, ts: m.ts, delivered: m.delivered });
   });
   socket.on('history', (peer, cb) => {
@@ -322,8 +417,11 @@ io.on('connection', (socket) => {
   // الحالات (نص أو صورة، تختفي بعد 24 ساعة)
   socket.on('status:add', (data, cb) => {
     if (!needAuth(cb)) return;
-    const s = { id: id(), user: me.username, kind: data.kind === 'image' ? 'image' : 'text',
-                text: data.text || '', bg: data.bg || '#075e54', image: data.image || null,
+    const kind = data.kind === 'image' ? 'image' : data.kind === 'video' ? 'video' : 'text';
+    if (kind === 'video' && !(typeof data.fid === 'string' && /^[a-f0-9]{8,40}$/.test(data.fid))) return cb && cb({ error: 'فيديو غير صالح' });
+    const s = { id: id(), user: me.username, kind,
+                text: String(data.text || '').slice(0, 500), bg: data.bg || '#075e54', image: kind === 'image' ? (data.image || null) : null,
+                fid: kind === 'video' ? data.fid : null, mime: kind === 'video' ? String(data.mime || 'video/mp4').slice(0, 60) : null,
                 ts: Date.now(), views: [] };
     db.statuses.push(s); saveDB();
     cb && cb({ ok: true, id: s.id });
@@ -342,7 +440,7 @@ io.on('connection', (socket) => {
   socket.on('status:delete', (sid, cb) => {
     if (!needAuth(cb)) return;
     const i = db.statuses.findIndex(x => x.id === sid && x.user === me.username);
-    if (i >= 0) { db.statuses.splice(i, 1); saveDB(); io.emit('status:new'); }
+    if (i >= 0) { if (db.statuses[i].fid) deleteFile(db.statuses[i].fid); db.statuses.splice(i, 1); saveDB(); io.emit('status:new'); }
     cb && cb({ ok: i >= 0 });
   });
 
@@ -351,25 +449,38 @@ io.on('connection', (socket) => {
     if (!me) return;
     const t = db.users.find(x => x.username === data.to);
     if (!t) return;
-    const call = { id: id(), from: me.username, to: t.username, type: data.type === 'video' ? 'video' : 'audio', status: 'ringing', ts: Date.now(), duration: 0 };
+    const call = { id: id(), from: me.username, to: t.username, type: data.type === 'video' ? 'video' : 'audio', status: 'ringing', ts: Date.now(), duration: 0, sdp: data.sdp };
     db.calls.push(call); saveDB();
     io.to('user:' + t.id).emit('call:incoming', { id: call.id, from: me.username, type: call.type, sdp: data.sdp });
     socket.emit('call:ringing', { id: call.id });
+    sendPush(t.username, me.username, 'call');
+    // لو محدش رد خلال 45 ثانية: فايتة
+    setTimeout(() => {
+      if (call.status !== 'ringing') return;
+      call.status = 'missed'; delete call.sdp; saveDB();
+      io.to('user:' + me.id).emit('call:end', { id: call.id, reason: 'missed' });
+      io.to('user:' + t.id).emit('call:end', { id: call.id, reason: 'missed' });
+      sendPush(t.username, me.username, 'missed');
+    }, 45000);
   });
   const findCall = (cid) => db.calls.find(c => c.id === cid);
   socket.on('call:answer', (data) => {
     const c = findCall(data.id); if (!me || !c) return;
-    c.status = 'active'; c.startedAt = Date.now(); saveDB();
+    if (c.to !== me.username) return;
+    c.status = 'active'; c.startedAt = Date.now(); delete c.sdp; saveDB();
     const o = db.users.find(x => x.username === c.from);
     if (o) io.to('user:' + o.id).emit('call:answer', { id: c.id, sdp: data.sdp });
   });
   socket.on('call:ice', (data) => {
-    const c = findCall(data.id); if (!me || !c) return;
+    const c = findCall(data && data.id); if (!me || !c) return;
+    if (c.from !== me.username && c.to !== me.username) return;
     const other = db.users.find(x => x.username === (c.from === me.username ? c.to : c.from));
     if (other) io.to('user:' + other.id).emit('call:ice', { id: c.id, candidate: data.candidate });
   });
   socket.on('call:end', (data) => {
-    const c = findCall(data.id); if (!me || !c) return;
+    const c = findCall(data && data.id); if (!me || !c) return;
+    if (c.from !== me.username && c.to !== me.username) return;
+    delete c.sdp;
     if (c.status === 'active' && c.startedAt) c.duration = Math.round((Date.now() - c.startedAt) / 1000);
     c.status = data.reason === 'rejected' ? 'rejected' : (c.status === 'ringing' ? 'missed' : 'ended');
     saveDB();
@@ -389,5 +500,5 @@ io.on('connection', (socket) => {
   });
 });
 
-loadDB().then(initFiles).then(() => server.listen(PORT, () => console.log('واصل شغال على http://localhost:' + PORT)))
+loadDB().then(initFiles).then(initPush).then(() => server.listen(PORT, () => console.log('واصل شغال على http://localhost:' + PORT)))
   .catch(e => { console.error('تعذر الاتصال بقاعدة البيانات:', e.message); process.exit(1); });
