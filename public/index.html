@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>واصل</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%2300a884%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2220%22 text-anchor=%22middle%22 fill=%22white%22%3E%D9%88%3C/text%3E%3C/svg%3E">
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Tahoma,Arial,sans-serif}
 :root{--bg:#0b141a;--panel:#111b21;--panel2:#202c33;--hover:#2a3942;--accent:#00a884;--text:#e9edef;--muted:#8696a0;--bubble-out:#005c4b;--bubble-in:#202c33;--danger:#ea0038}
@@ -111,6 +112,16 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
 .bg-pick div{width:32px;height:32px;border-radius:50%;cursor:pointer;border:2px solid transparent}
 .bg-pick div.sel{border-color:#fff}
 .toast{position:fixed;bottom:24px;right:50%;transform:translateX(50%);background:var(--panel2);padding:10px 22px;border-radius:24px;font-size:14px;z-index:100;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+/* مرفقات: صور وملفات */
+.cap{margin-bottom:4px}
+.att-img{max-width:100%;max-height:320px;border-radius:6px;display:block;cursor:pointer}
+.attach-card{display:flex;align-items:center;gap:10px;background:rgba(0,0,0,.2);border-radius:8px;padding:9px 10px;min-width:170px;max-width:270px;cursor:pointer}
+.attach-card .ic{width:36px;height:36px;border-radius:8px;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;font-size:19px;flex-shrink:0}
+.attach-card .fi{min-width:0}
+.attach-card .nm{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr;text-align:left}
+.attach-card .sz{font-size:11.5px;color:rgba(255,255,255,.6)}
+#img-viewer{position:fixed;inset:0;background:rgba(0,0,0,.95);z-index:90;display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+#img-viewer img{max-width:96%;max-height:92%;border-radius:8px}
 @media(max-width:760px){
   #sidebar{width:100%;min-width:0}
   #chat-pane{position:fixed;inset:0;z-index:40;transform:translateX(100%);transition:transform .2s}
@@ -126,7 +137,7 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
 <div id="auth-screen">
   <div class="auth-box">
     <h1>واصل</h1>
-    <div class="tag">مراسلة عربية مشفّرة طرف-لطرف</div>
+    <div class="tag">مراسلة عربية مشفّرة طرف-لطرف · إصدار 6</div>
     <div class="err" id="auth-err"></div>
     <input id="auth-user" placeholder="اسم المستخدم" autocomplete="username">
     <input id="auth-pass" type="password" placeholder="كلمة السر" autocomplete="current-password">
@@ -150,6 +161,7 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
       <button class="active" data-tab="chats">المحادثات</button>
       <button data-tab="status">الحالات</button>
       <button data-tab="calls">المكالمات</button>
+      <button data-tab="new">جديد +</button>
     </div>
     <div id="side-list"></div>
   </div>
@@ -174,8 +186,10 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
       <div id="messages"></div>
       <div id="typing-bar"></div>
       <div id="input-bar">
+        <button class="icon-btn" id="btn-attach" title="إرسال ملف">📎</button>
         <button class="icon-btn" id="btn-img" title="إرسال صورة">🖼️</button>
-        <input type="file" id="img-input" accept="image/*" class="hidden">
+        <input type="file" id="img-input" accept="image/*" multiple class="hidden">
+        <input type="file" id="file-input" multiple class="hidden">
         <input id="msg-input" placeholder="اكتب رسالة…" autocomplete="off">
         <button id="send-btn">➤</button>
       </div>
@@ -240,11 +254,14 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
   </div>
 </div>
 
+<!-- عارض الصورة -->
+<div id="img-viewer" class="hidden"><img id="iv-img" alt="صورة"></div>
+
 <script src="/socket.io/socket.io.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
-const state = { me:null, token:null, users:[], peer:null, chats:{}, socket:null, keyPair:null, sharedKeys:{}, secCodes:{}, statuses:[], tab:'chats', call:null };
+const state = { me:null, token:null, users:[], peer:null, chats:{}, socket:null, keyPair:null, sharedKeys:{}, secCodes:{}, statuses:[], tab:'chats', call:null, blobs:{}, urls:{}, uploading:false };
 function toast(t){ const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2500); }
 function esc(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
 function fmtTime(ts){ return new Date(ts).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}); }
@@ -448,23 +465,43 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('active'));
   b.classList.add('active'); state.tab=b.dataset.tab; refreshSidebar();
 });
-$('#btn-new-chat').onclick=()=>{
-  const list = state.users.filter(u=>u.username!==state.me);
-  const ol = $('#side-list'); ol.innerHTML='<div class="empty" style="padding:14px">اختار شخص تبدأ معاه محادثة:</div>';
-  list.forEach(u=>{
-    const it=document.createElement('div'); it.className='chat-item';
-    it.appendChild(makeAvatar(u.username));
-    const info=document.createElement('div'); info.className='info';
-    info.innerHTML='<div class="name">'+esc(u.username)+(u.online?'<span class="dot"></span>':'')+'</div><div class="last">'+(u.hasKey?'🔐 جاهز للتشفير':'لسه مفعّلش التشفير')+'</div>';
-    it.appendChild(info);
-    it.onclick=()=>openChat(u.username);
-    ol.appendChild(it);
+function setActiveTab(t){
+  state.tab=t;
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active', x.dataset.tab===t));
+  refreshSidebar();
+}
+$('#btn-new-chat').onclick=()=>setActiveTab('new');
+function renderNewChat(){
+  state.socket.emit('users', users=>{
+    state.users=users;
+    const ol=$('#side-list'); ol.innerHTML='';
+    const wrap=document.createElement('div'); wrap.style.padding='10px 12px';
+    const inp=document.createElement('input'); inp.placeholder='دوّر على اسم…'; inp.style.width='100%'; inp.style.textAlign='right';
+    wrap.appendChild(inp); ol.appendChild(wrap);
+    const list=document.createElement('div'); ol.appendChild(list);
+    const draw=()=>{
+      const q=inp.value.trim().toLowerCase();
+      list.innerHTML='';
+      const others=(state.users||[]).filter(u=>u.username!==state.me && (!q || u.username.toLowerCase().indexOf(q)>=0));
+      if(!others.length){ list.innerHTML='<div class="empty">مفيش حد بالاسم ده.<br>خلي صاحبك يعمل حساب من نفس الرابط.</div>'; return; }
+      others.forEach(u=>{
+        const it=document.createElement('div'); it.className='chat-item'; it.dataset.name=u.username;
+        it.appendChild(makeAvatar(u.username));
+        const info=document.createElement('div'); info.className='info';
+        info.innerHTML='<div class="name">'+esc(u.username)+(u.online?'<span class="dot"></span>':'')+'</div><div class="last">'+(u.hasKey?'🔐 جاهز للتشفير':'لسه مفعّلش التشفير')+'</div>';
+        it.appendChild(info);
+        it.onclick=()=>{ document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('active', x.dataset.tab==='chats')); state.tab='chats'; openChat(u.username); };
+        list.appendChild(it);
+      });
+    };
+    inp.oninput=draw; draw();
+    setTimeout(()=>{ try{ inp.focus(); }catch(e){} },50);
   });
-  if(!list.length) ol.innerHTML='<div class="empty">مفيش مستخدمين تانيين لسه.<br>خلي صاحبك يعمل حساب من نفس الرابط.</div>';
-};
+}
 function refreshSidebar(){
   if(state.tab==='chats') state.socket && state.socket.emit('users', renderChats);
   else if(state.tab==='status') loadStatuses();
+  else if(state.tab==='new') renderNewChat();
   else loadCalls();
 }
 function renderChats(users){
@@ -483,7 +520,7 @@ function renderChats(users){
     it.appendChild(makeAvatar(u.username));
     const info=document.createElement('div'); info.className='info';
     let lastTxt='ابدأ المحادثة';
-    if(last) lastTxt = last.dec ? (last.dec.img?'🖼️ صورة':last.dec.t||'') : '🔐 رسالة مشفرة';
+    if(last) lastTxt = last.dec ? (last.dec.att ? (last.dec.att.kind==='img'?'🖼️ صورة':'📎 '+(last.dec.att.name||'ملف')) : (last.dec.img?'🖼️ صورة':last.dec.t||'')) : '🔐 رسالة مشفرة';
     info.innerHTML='<div class="name"><span>'+esc(u.username)+(u.online?'<span class="dot"></span>':'')+'</span>'+(last?'<span class="time">'+fmtDay(last.ts)+'</span>':'')+'</div><div class="last">'+esc(lastTxt)+'</div>';
     it.appendChild(info);
     it.onclick=()=>openChat(u.username);
@@ -552,16 +589,20 @@ function ticksHtml(m){
   return '<span class="ticks">✓</span>';
 }
 function appendMsg(m, scroll=true){
-  const box=$('#messages'); if(!box || m.from!==state.me && m.from!==state.peer) return;
+  const box=$('#messages'); if(!box || (m.from!==state.me && m.from!==state.peer)) return;
   const d=document.createElement('div');
   d.className='msg '+(m.from===state.me?'out':'in');
   d.dataset.id=m.id;
   let body;
   if(m.dec){
-    body = m.dec.img ? '<img src="'+m.dec.img+'" alt="صورة">' : esc(m.dec.t||'');
+    const cap = m.dec.t ? '<div class="cap">'+esc(m.dec.t)+'</div>' : '';
+    if(m.dec.att) body = cap + '<div class="att-slot"></div>';
+    else if(m.dec.img) body = '<img src="'+m.dec.img+'" alt="صورة">';
+    else body = cap;
   } else body = '<span style="opacity:.7">🔐 رسالة مشفرة (المفتاح مش موجود على الجهاز ده)</span>';
   d.innerHTML = body + '<div class="meta">'+fmtTime(m.ts)+' '+ticksHtml(m)+'</div>';
   box.appendChild(d);
+  if(m.dec && m.dec.att) fillAtt(d, m.dec.att);
   if(scroll) box.scrollTop=box.scrollHeight;
 }
 function renderTicks(ids, kind){
@@ -584,22 +625,28 @@ async function sendText(){
   inp.value='';
   await sendPayload({t});
 }
-async function sendPayload(payload){
-  const peer=state.peer;
+async function sendPayload(payload, peerArg){
+  const peer=peerArg||state.peer;
+  if(!state.chats[peer]) state.chats[peer]={msgs:[]};
   let packet;
   try{ packet = await encryptFor(peer, payload); }
-  catch(e){ toast('«'+peer+'» لسه مفعّلش التشفير — استنى لما يفتح التطبيق'); return; }
-  state.socket.emit('msg', {to:peer, ciphertext:packet.ciphertext, iv:packet.iv}, r=>{
-    if(r && r.ok){
-      const m={id:r.id, from:state.me, to:peer, ts:r.ts, delivered:r.delivered, read:false, dec:payload};
-      state.chats[peer].msgs.push(m);
-      if(state.peer===peer) appendMsg(m);
-      refreshSidebar();
-    } else toast('الرسالة متبعتتش');
+  catch(e){ toast('«'+peer+'» لسه مفعّلش التشفير — استنى لما يفتح التطبيق'); return false; }
+  return new Promise(res=>{
+    state.socket.emit('msg', {to:peer, ciphertext:packet.ciphertext, iv:packet.iv}, r=>{
+      if(r && r.ok){
+        const m={id:r.id, from:state.me, to:peer, ts:r.ts, delivered:r.delivered, read:false, dec:payload};
+        state.chats[peer].msgs.push(m);
+        if(state.peer===peer) appendMsg(m);
+        refreshSidebar();
+        res(true);
+      } else { toast('الرسالة متبعتتش'); res(false); }
+    });
   });
 }
 $('#btn-img').onclick=()=>$('#img-input').click();
-$('#img-input').onchange=e=>{ const f=e.target.files[0]; if(!f) return; resizeImage(f, dataUrl=>sendPayload({img:dataUrl})); e.target.value=''; };
+$('#img-input').onchange=e=>{ const fs=[].slice.call(e.target.files||[]); e.target.value=''; if(fs.length) sendFiles(fs); };
+$('#btn-attach').onclick=()=>$('#file-input').click();
+$('#file-input').onchange=e=>{ const fs=[].slice.call(e.target.files||[]); e.target.value=''; if(fs.length) sendFiles(fs); };
 function resizeImage(file, cb){
   const r=new FileReader();
   r.onload=()=>{ const img=new Image(); img.onload=()=>{
@@ -612,6 +659,113 @@ function resizeImage(file, cb){
   r.readAsDataURL(file);
 }
 $('#back-btn').onclick=()=>{ $('#chat-pane').classList.remove('open'); state.peer=null; refreshSidebar(); };
+
+/* ---------- المرفقات: صور وملفات ---------- */
+const MAX_FILE = 8*1024*1024;
+function fmtSize(n){ n=n||0; if(n<1024) return n+' بايت'; if(n<1048576) return Math.round(n/1024)+' ك.ب'; return (n/1048576).toFixed(1)+' م.ب'; }
+function fileIcon(mime){ mime=mime||''; if(mime.indexOf('image/')===0) return '🖼️'; if(mime.indexOf('video/')===0) return '🎬'; if(mime.indexOf('audio/')===0) return '🎵'; if(mime.indexOf('pdf')>=0) return '📕'; if(mime.indexOf('zip')>=0||mime.indexOf('rar')>=0) return '🗜️'; if(mime.indexOf('word')>=0||mime.indexOf('document')>=0) return '📄'; if(mime.indexOf('sheet')>=0||mime.indexOf('excel')>=0) return '📊'; return '📎'; }
+async function compressImage(file){
+  const dataUrl = await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
+  const img = await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=dataUrl; });
+  let max=1600, w=img.width, h=img.height;
+  if(w>max||h>max){ const k=max/Math.max(w,h); w=Math.round(w*k); h=Math.round(h*k); }
+  const c=document.createElement('canvas'); c.width=w; c.height=h;
+  c.getContext('2d').drawImage(img,0,0,w,h);
+  let q=0.85, blob=null;
+  for(let i=0;i<4;i++){ blob = await new Promise(r=>c.toBlob(r,'image/jpeg',q)); if(blob && blob.size<=900*1024) break; q-=0.15; }
+  return { blob, w, h };
+}
+async function encryptBytes(buf){
+  const key = await crypto.subtle.generateKey({name:'AES-GCM',length:256}, true, ['encrypt','decrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM',iv}, key, buf);
+  const raw = await crypto.subtle.exportKey('raw', key);
+  return { ct, iv:b64e(iv), k:b64e(raw) };
+}
+async function decryptBytes(att){
+  if(state.blobs[att.fid]) return state.blobs[att.fid];
+  const r = await fetch('/api/file/'+encodeURIComponent(att.fid), {headers:{'x-token':state.token}});
+  if(!r.ok) throw new Error('fetch');
+  const ct = await r.arrayBuffer();
+  const key = await crypto.subtle.importKey('raw', b64d(att.k), 'AES-GCM', false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(b64d(att.iv))}, key, ct);
+  state.blobs[att.fid]=pt;
+  return pt;
+}
+async function blobUrl(att){
+  if(state.urls[att.fid]) return state.urls[att.fid];
+  const buf = await decryptBytes(att);
+  const url = URL.createObjectURL(new Blob([buf], {type: att.mime || 'application/octet-stream'}));
+  state.urls[att.fid]=url;
+  return url;
+}
+async function uploadAttachment(file, peer){
+  if(file.size > MAX_FILE) throw new Error('big');
+  let blob = file;
+  let meta = { name: file.name || 'ملف', mime: file.type || 'application/octet-stream', kind: 'file' };
+  if((file.type||'').indexOf('image/')===0 && file.type !== 'image/gif'){
+    meta.kind = 'img';
+    try{
+      const c = await compressImage(file);
+      if(c.blob && c.blob.size && c.blob.size < file.size){ blob=c.blob; meta.mime='image/jpeg'; meta.w=c.w; meta.h=c.h; }
+    }catch(e){}
+  }
+  const buf = await blob.arrayBuffer();
+  if(buf.byteLength > MAX_FILE) throw new Error('big');
+  const encd = await encryptBytes(buf);
+  const r = await fetch('/api/file', { method:'POST',
+    headers:{ 'Content-Type':'application/octet-stream', 'x-token':state.token,
+      'x-recipient':encodeURIComponent(peer), 'x-name':encodeURIComponent(meta.name), 'x-mime':encodeURIComponent(meta.mime) },
+    body: encd.ct });
+  const d = await r.json().catch(function(){ return {}; });
+  if(!r.ok) throw new Error(d.error || 'upload');
+  state.blobs[d.id] = buf;
+  return Object.assign(meta, { fid:d.id, k:encd.k, iv:encd.iv, size:buf.byteLength });
+}
+async function sendFiles(files){
+  const peer = state.peer; if(!peer) return;
+  if(state.uploading) return toast('استنى الملف اللي قبله يخلص');
+  state.uploading = true;
+  try{ await sharedKeyWith(peer); }
+  catch(e){ state.uploading=false; toast('«'+peer+'» لسه مفعّلش التشفير — استنى لما يفتح التطبيق'); return; }
+  const caption = $('#msg-input').value.trim(); $('#msg-input').value='';
+  try{
+    for(let i=0;i<files.length;i++){
+      const f = files[i];
+      const tip = document.createElement('div'); tip.className='toast'; tip.textContent='بيتبعت: '+(f.name||'ملف')+'…'; document.body.appendChild(tip);
+      try{
+        if(f.size > MAX_FILE){ tip.textContent='«'+(f.name||'الملف')+'» أكبر من 8 ميجا'; setTimeout(function(){tip.remove();},2600); continue; }
+        const att = await uploadAttachment(f, peer);
+        const sent = await sendPayload((i===files.length-1 && caption) ? {att:att, t:caption} : {att:att}, peer);
+        tip.textContent = sent ? 'اتبعت ✅' : 'المرفق اترفع بس الرسالة متبعتتش';
+        setTimeout(function(){tip.remove();}, sent?1100:2600);
+      }catch(e){
+        tip.textContent = (e.message==='big') ? 'الملف أكبر من 8 ميجا' : 'الملف متبعتش، جرب تاني';
+        setTimeout(function(){tip.remove();},2600);
+      }
+    }
+  } finally { state.uploading=false; }
+}
+async function fillAtt(el, att){
+  const slot = el.querySelector('.att-slot'); if(!slot) return;
+  try{
+    if(att.kind==='img'){
+      const url = await blobUrl(att);
+      slot.innerHTML='';
+      const im=document.createElement('img'); im.className='att-img'; im.src=url; im.alt=att.name||'صورة';
+      im.onclick=function(){ $('#iv-img').src=url; $('#img-viewer').classList.remove('hidden'); };
+      slot.appendChild(im);
+    }else{
+      slot.innerHTML='<div class="attach-card"><div class="ic">'+fileIcon(att.mime)+'</div><div class="fi"><div class="nm">'+esc(att.name||'ملف')+'</div><div class="sz">'+fmtSize(att.size)+' • دوس للتحميل</div></div></div>';
+      const card = slot.querySelector('.attach-card');
+      card.onclick=async function(){
+        try{ const url = await blobUrl(att); const a=document.createElement('a'); a.href=url; a.download=att.name||'file'; document.body.appendChild(a); a.click(); a.remove(); }
+        catch(e){ toast('مش عارف أحمّل الملف، جرب تاني'); }
+      };
+    }
+  }catch(e){ slot.textContent='⚠️ الملف مش متاح'; }
+}
+$('#img-viewer').onclick=function(){ $('#img-viewer').classList.add('hidden'); $('#iv-img').src=''; };
 
 /* ---------- الحالات ---------- */
 const BGS=['#075e54','#8e24aa','#0277bd','#c62828','#ef6c00','#2e7d32','#4527a0','#0b141a'];
@@ -698,7 +852,7 @@ function loadCalls(){
 let pc=null, localStream=null, callTimerInt=null, callSeconds=0;
 const RTC_CONF={ iceServers:[{urls:'stun:stun.l.google.com:19302'}] };
 function bindCallEvents(socket){
-  socket.on('call:incoming', d=>{
+    socket.on('call:incoming', d=>{
     if(state.call){ socket.emit('call:end',{id:d.id,reason:'busy'}); return; }
     state.call={ id:d.id, peer:d.from, type:d.type, incoming:true, sdp:d.sdp };
     showCallUI('مكالمة '+(d.type==='video'?'فيديو':'صوتية')+' واردة…', true);
