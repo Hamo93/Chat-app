@@ -219,6 +219,7 @@ const server = http.createServer(async (req, res) => {
   { const _ip={'/icon-192.png':'i192','/icon-512.png':'i512','/icon-maskable.png':'imask','/apple-touch-icon.png':'iapple'}[req.url]; if (req.method === 'GET' && _ip) { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }); return res.end(Buffer.from(PNG_ICONS[_ip], 'base64')); } }
   if (req.method === 'GET' && req.url === '/icon.svg') { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(ICON_SVG); }
   if (req.method === 'GET' && req.url === '/api/vapid') return json(200, { key: webpush ? VAPID_PUBLIC : null });
+  if (req.method === 'GET' && req.url === '/.well-known/assetlinks.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"app.railway.up.wasel","sha256_cert_fingerprints":["61:F6:C9:0A:5C:9B:E8:76:3B:94:B2:9F:EE:75:CA:9F:12:98:99:2C:2D:BF:FF:CE:A4:ED:8E:1B:B7:8B:7B:20"]}}]'); }
   if (req.method === 'POST' && (req.url === '/api/register' || req.url === '/api/login')) {
     const { username, password, recHash } = await readBody(req);
     if (!username || !password || username.length < 2 || password.length < 4)
