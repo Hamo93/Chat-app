@@ -102,6 +102,13 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
 #call-name{font-size:24px;font-weight:600}
 #call-status{color:var(--muted);margin-top:6px;font-size:15px}
 #call-timer{color:var(--accent);margin-top:6px;font-size:17px;font-variant-numeric:tabular-nums}
+#call-overlay.has-video{justify-content:flex-start}
+#call-overlay.has-video .content{position:absolute;top:10px;right:10px;left:10px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 12px;background:rgba(0,0,0,.5);border-radius:14px;padding:7px 14px}
+#call-overlay.has-video .avatar{display:none}
+#call-overlay.has-video #call-name{font-size:15px}
+#call-overlay.has-video #call-status{margin-top:0;font-size:12.5px}
+#call-overlay.has-video #call-timer{margin-top:0;font-size:14px}
+#call-overlay.has-video #call-route{margin-top:0!important}
 #call-btns{position:absolute;bottom:36px;right:0;left:0;display:flex;justify-content:center;gap:18px;z-index:3}
 .call-btn{width:58px;height:58px;border-radius:50%;font-size:22px;display:flex;align-items:center;justify-content:center;background:var(--panel2);color:#fff}
 .call-btn.end{background:var(--danger)}
@@ -174,6 +181,17 @@ input,textarea{background:var(--panel2);border:none;border-radius:8px;color:var(
 #settings-modal .box{max-height:86vh;overflow:auto;width:min(380px,92vw)}
 #settings-modal .box button{padding:9px 14px}
 #settings-modal select{width:100%;padding:9px;margin:6px 0;border-radius:8px;border:1px solid #3b4a54;background:var(--panel2);color:var(--text);font-size:15px}
+#set-home .prof-card{display:flex;align-items:center;gap:12px;width:100%;text-align:right;background:none;border:none;border-bottom:1px solid var(--hover);padding:10px 6px 14px;color:var(--text);cursor:pointer}
+#set-home .prof-card .nm{font-size:17px;font-weight:600}
+#set-home .prof-card .hnt{font-size:12.5px;color:var(--muted);margin-top:2px}
+.set-sec{display:flex;align-items:center;gap:12px;width:100%;text-align:right;background:none;border:none;border-bottom:1px solid var(--hover);padding:13px 6px;color:var(--text);cursor:pointer;font-family:inherit}
+.set-sec:hover{background:var(--hover)}
+.set-sec .ic{font-size:20px;width:26px;text-align:center}
+.set-sec .nm{font-size:15.5px}
+.set-sec .hnt{font-size:12px;color:var(--muted);margin-top:1px}
+#set-home-back{position:absolute;top:14px;inset-inline-start:14px;z-index:2}
+#settings-modal h3{text-align:center}
+.set-help{font-size:14px;line-height:2;padding:4px}
 .set-row button.alt{background:var(--panel2);color:var(--text)}
 .set-row button.danger{background:var(--danger)}
 #messages{scroll-behavior:smooth;overscroll-behavior:contain}
@@ -603,10 +621,12 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
 <div id="auth-screen">
   <div class="auth-box">
     <h1>واصل</h1>
-    <div class="tag">مراسلة عربية مشفّرة طرف-لطرف · إصدار 17</div>
+    <div class="tag">مراسلة عربية مشفّرة طرف-لطرف · إصدار 24</div>
     <div class="err" id="auth-err"></div>
     <input id="auth-user" placeholder="اسم المستخدم" autocomplete="username">
     <input id="auth-pass" type="password" placeholder="كلمة السر" autocomplete="current-password">
+    <div id="auth-pw-hint" class="hint" style="display:none;min-height:15px;font-size:12px;margin:-4px 0 6px"></div>
+    <input id="auth-pin" inputmode="numeric" maxlength="6" placeholder="كود التحقق بخطوتين (6 أرقام)" class="hidden" autocomplete="one-time-code">
     <button id="auth-btn">تسجيل الدخول</button>
     <div class="switch" id="auth-switch">مشترك جديد؟ اعمل حساب</div>
     <div class="switch" id="auth-forgot">نسيت كلمة السر؟</div>
@@ -746,6 +766,7 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
     <button class="call-btn end" id="btn-end">✕</button>
     <button class="call-btn hidden" id="btn-mute">🎙️</button>
     <button class="call-btn hidden" id="btn-cam">📷</button>
+    <button class="call-btn hidden" id="btn-vid" title="تفعيل الفيديو">📹</button>
   </div>
 </div>
 
@@ -884,7 +905,9 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
       <button id="set-prof-save">حفظ البروفايل</button></div>
     <div class="set-row"><b>🕒 مين يشوف آخر ظهور ليا</b>
       <select id="set-ls"><option value="all">الكل</option><option value="chats">اللي اتكلمت معاهم بس</option><option value="none">مفيش حد</option></select>
-      <div class="hint">اللي مقفول عنه بيشوف "غير متصل" من غير وقت. حالة "متصل الآن" بتفضل ظاهرة.</div></div>
+      <label class="lbl" style="margin-top:8px">مين يشوف «متصل الآن»</label>
+      <select id="pv-online"><option value="all">الكل</option><option value="chats">اللي اتكلمت معاهم بس</option><option value="none">مفيش حد</option></select>
+      <div class="hint">اللي مقفول عنه بيشوف "غير متصل" من غير وقت، ومش بيشوف لما تكون متصل.</div></div>
     <div class="set-row" id="set-priv-row"><b>الخصوصية والأمان</b>
       <label class="lbl">مين يشوف صورتي ونبذتي</label>
       <select id="pv-profile"><option value="all">الكل</option><option value="chats">اللي اتكلمت معاهم بس</option><option value="none">مفيش حد</option></select>
@@ -897,6 +920,10 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
       <div class="hint">بيغطي الشاشة لما تطلع من التطبيق. مش بيمنع لقطة الشاشة، المتصفحات مبتسمحش بكده.</div>
       <b style="font-size:13px">المحظورين</b><div id="pv-blocked" class="mini-list"></div>
     </div>
+    <div class="set-row"><b>🟢 الحالات: مين يشوفها</b><div class="hint" id="st-aud-hint">كل جهات اتصالي</div>
+      <select id="st-aud"><option value="all">كل جهات اتصالي</option><option value="except">كلهم ما عدا…</option><option value="only">محددين بس…</option></select>
+      <div id="st-aud-list" class="mini-list"></div>
+      <div class="hint">الحالات بتتشفر للناس اللي بتختارهم بس. اللي اتشال مش هيشوف حالاتك الجديدة، والقديمة بتختفي خلال 24 ساعة.</div></div>
     <div class="set-row"><b>الأجهزة المتصلة</b><div class="hint">شوف الأجهزة اللي داخلة على حسابك واطلّع أي جهاز.</div><button class="alt" id="set-dev-btn">عرض الأجهزة</button></div>
     <div class="set-row"><b>🌗 المظهر</b>
       <select id="set-theme"><option value="dark">داكن</option><option value="light">فاتح</option></select></div>
@@ -918,6 +945,10 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
       <div class="hint">المسح بيخفي الرسايل على الجهاز ده بس. الطرف التاني وأجهزتك التانية بيفضلوا شايفينها.</div>
       <button class="alt" id="cs-backup">نسخة المفتاح الاحتياطية واسترجاعها</button>
     </div>
+    <div class="set-row" id="set-native-notif-row"><b>🔔 إشعارات التطبيق</b>
+      <div class="hint" id="set-native-notif-hint">متاح في التطبيق فقط</div>
+      <button class="alt hidden" id="set-native-notif-btn">إيقاف</button>
+      <div class="hint">ده بيتحكم في إشعارات الرسايل والمكالمات اللي بتيجي وانت مش فاتح التطبيق. صوت كل محادثة ودرجة أهميتها بيتظبطوا من إعدادات إشعارات الأندرويد.</div></div>
     <div class="set-row"><b>🎵 نغمة المكالمات</b>
       <select id="set-ring"></select><button class="alt" id="set-ring-play">▶ جرّب</button></div>
     <div class="set-row"><b>💬 صوت الرسايل</b>
@@ -925,10 +956,18 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
       <div class="hint">الأصوات دي جوه التطبيق وهو مفتوح، وبتتحفظ على الجهاز ده بس. صوت الإشعارات لما التطبيق مقفول بيتحكم فيه الأندرويد من إعدادات الإشعارات.</div></div>
     <div class="set-row" id="set-lock-row"><b>🔒 قفل التطبيق بالبصمة</b><div class="hint" id="set-lock-status"></div><button class="alt" id="set-lock-btn">تفعيل</button><div class="hint">القفل ده على الجهاز ده بس وبيتفتح ببصمة أو وش أو رمز الموبايل. تسجيل الدخول بكلمة السر بيفضل شغال زي ما هو.</div></div>
     <div class="set-row"><b>🆘 كود استرجاع الحساب</b><div class="hint" id="set-rec-status"></div><button class="alt" id="set-rec">إنشاء / تغيير الكود</button><div class="hint">لو نسيت كلمة السر، الكود ده هو الطريقة الوحيدة لاسترجاع حسابك. بيرجّع الدخول بس، مش الرسايل القديمة.</div></div>
+    <div class="set-row"><b>🔢 التحقق بخطوتين</b><div class="hint" id="set-pin-status"></div>
+      <input id="set-pin-pass" type="password" placeholder="كلمة السر الحالية" autocomplete="current-password">
+      <input id="set-pin-code" inputmode="numeric" maxlength="6" placeholder="كود الـ 6 أرقام" autocomplete="off">
+      <button class="alt" id="set-pin-btn">تفعيل</button><button class="alt hidden" id="set-pin-off">إيقاف</button>
+      <div class="hint">لما يتفعل، أي تسجيل دخول جديد هيطلب الكود ده بعد كلمة السر. لو نسيته، استرجاع الحساب بالكود بيلغيه.</div></div>
     <div class="set-row"><b>🔑 نسخة المفتاح الاحتياطية</b><div class="hint">لو غيرت الموبايل، بتحتاجها عشان ترجع رسايلك القديمة.</div><button class="alt" id="set-backup">افتح</button></div>
+    <div class="set-row"><b>🔓 استرجاع مفتاح الرسايل</b><div class="hint">لو الرسايل القديمة طالعة «مقفولة» على الجهاز ده، من هنا ترجّع مفتاحك بكلمة سر الاسترجاع.</div><button class="alt" id="set-key-restore">استرجاع</button></div>
+    <div class="set-row"><b>🔁 الاسترجاع التلقائي للرسايل</b><div class="hint" id="set-auto-hint">بيتحدد لما يفتح الإعدادات</div><button class="alt hidden" id="set-auto-btn">تحديث</button></div>
     <div class="set-row"><b>تغيير كلمة السر</b>
       <input id="set-old" type="password" placeholder="كلمة السر الحالية" autocomplete="current-password">
       <input id="set-new" type="password" placeholder="كلمة السر الجديدة" autocomplete="new-password">
+      <div id="set-pw-hint" class="hint" style="min-height:15px;font-size:12px"></div>
       <button class="alt" id="set-pass">تغيير</button></div>
     <div class="set-row"><b>📞 المكالمات</b><div class="hint">اختبر إن المكالمات هتشتغل على أي شبكة (واي فاي وداتا).</div>
       <button class="alt" id="set-turn-test">اختبار الاتصال (TURN)</button><div class="hint" id="set-turn-res"></div>
@@ -937,9 +976,17 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
       <button class="alt" id="set-export">تنزيل نسخة الرسايل</button><div class="hint" id="set-export-res"></div></div>
     <div class="set-row"><b>📥 استرجاع نسخة الرسايل</b><div class="hint">بترجع نسخة JSON اللي نزلتها قبل كده على الجهاز ده (للاطلاع بس، مش بترفع على السيرفر تاني).</div>
       <button class="alt" id="set-import">استرجاع من ملف</button><input type="file" id="set-import-file" accept=".json,application/json" class="hidden"><div class="hint" id="set-import-res"></div></div>
+    <div class="set-row"><b>🗄️ التخزين والبيانات</b><div class="hint" id="set-stor-sum">اضغط «إدارة التخزين» عشان تحسب المساحة</div>
+      <div class="hint" id="set-net-note">عدّاد استهلاك النت من نظام الأندرويد للتطبيق ده بس (تنزيل + رفع)، وبيكون تقريبي. متاح في تطبيق الأندرويد.</div>
+      <button class="alt" id="set-stor-btn">إدارة التخزين</button><div id="set-stor-list" class="mini-list"></div>
+      <div class="hint">المساحة دي للمرفقات (صور وفيديو وملفات) المتخزنة على السيرفر. المسح بيحرر مساحة للطرفين، والرسايل اللي كان ليها مرفق هتفضل ظاهرة لكن المرفق مش هيتفتح.</div></div>
+    <div class="set-row" id="set-net-row"><b>📶 استهلاك النت</b>
+      <div class="hint" id="set-net-sum">بيتحسب…</div>
+      <button class="alt" id="set-net-reset">تصفير العدّاد</button>
+      <div class="hint">اليوم من نص الليل، والإجمالي من آخر تصفير. مش بيشمل استهلاك تطبيقات تانية.</div></div>
     <div class="set-row"><b>🚫 حذف حسابي</b><div class="hint">بيحذف حسابك ورسايلك نهائيًا. مش هينفع ترجع.</div><button class="danger" id="set-del">حذف الحساب</button></div>
     <div class="set-row"><button class="danger" id="set-logout">تسجيل الخروج</button></div>
-    <div class="hint" style="margin:10px 0">واصل · إصدار 17</div>
+    <div class="hint" id="set-version" style="margin:10px 0">واصل · إصدار 24</div>
     <button class="alt" style="background:var(--panel2);color:var(--text)" id="set-close">إغلاق</button>
   </div>
 </div>
@@ -1036,13 +1083,46 @@ function idbOpen(){ return new Promise((res,rej)=>{ const r=indexedDB.open('wase
 async function idbGet(k){ const db=await idbOpen(); return new Promise((res,rej)=>{ const t=db.transaction('keys').objectStore('keys').get(k); t.onsuccess=()=>res(t.result); t.onerror=()=>rej(t.error); }); }
 async function idbSet(k,v){ const db=await idbOpen(); return new Promise((res,rej)=>{ const t=db.transaction('keys','readwrite').objectStore('keys').put(v,k); t.onsuccess=()=>res(); t.onerror=()=>rej(t.error); }); }
 // توليد أو تحميل زوج المفاتيح الخاص بالمستخدم على هذا الجهاز
+/* v23: تخزين المفتاح على الجهاز — IndexedDB الأول، ولو المتصفح رفضه (متصفحات كتير بتمنعه)
+   بنخزنه في localStorage. لو الاتنين فشلوا بنقول للمستخدم بصراحة إن الرسايل هتتقفل بعد القفل. */
+const KP_LS = u => 'wasel-kp:'+u;
+async function keysFromJwks(o){
+  const priv = o.priv || o.privJwk, pub = o.pub || o.pubJwk;
+  const privateKey = await crypto.subtle.importKey('jwk', priv, {name:'ECDH',namedCurve:'P-256'}, true, ['deriveKey']);
+  const publicKey = await crypto.subtle.importKey('jwk', pub, {name:'ECDH',namedCurve:'P-256'}, true, []);
+  return { privateKey, publicKey, publicKeyJwk: pub };
+}
+async function keySave(username, pair){
+  try{
+    await idbSet('kp:'+username, pair);
+    try{ localStorage.removeItem(KP_LS(username)); }catch(e){}
+    return 'idb';
+  }catch(e){
+    const priv = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    const pub = pair.publicKeyJwk || await crypto.subtle.exportKey('jwk', pair.publicKey);
+    localStorage.setItem(KP_LS(username), JSON.stringify({priv, pub}));
+    return 'ls';
+  }
+}
+async function keyLoad(username){
+  let saved=null;
+  try{ saved = await idbGet('kp:'+username); }catch(e){ saved=null; }
+  if(saved && saved.privateKey) return saved;
+  if(saved && (saved.privJwk || saved.priv)){ try{ return await keysFromJwks(saved); }catch(e){} }
+  try{
+    const raw = localStorage.getItem(KP_LS(username));
+    if(raw) return await keysFromJwks(JSON.parse(raw));
+  }catch(e){}
+  return null;
+}
 async function ensureKeys(username){
-  const saved = await idbGet('kp:'+username);
-  if(saved && saved.privateKey){ state.keyPair=saved; return saved.publicKeyJwk; }
+  const saved = await keyLoad(username);
+  if(saved){ state.keyPair=saved; return saved.publicKeyJwk; }
   const kp = await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'}, true, ['deriveKey']);
   const publicKeyJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
   const pair = { privateKey: kp.privateKey, publicKey: kp.publicKey, publicKeyJwk };
-  await idbSet('kp:'+username, pair);
+  try{ await keySave(username, pair); }
+  catch(e){ console.warn('key save failed', e); try{ toast('مش قادر أحفظ مفتاح التشفير على الجهاز ده — الرسايل هتتقفل لما تقفل التطبيق'); }catch(_){} }
   state.keyPair = pair;
   return publicKeyJwk;
 }
@@ -1084,6 +1164,7 @@ let authMode='login';
 $('#auth-switch').onclick=()=>{ authMode = authMode==='login'?'register':'login'; $('#auth-btn').textContent = authMode==='login'?'تسجيل الدخول':'إنشاء الحساب'; $('#auth-switch').textContent = authMode==='login'?'مشترك جديد؟ اعمل حساب':'عندك حساب؟ سجل دخولك'; $('#auth-err').textContent=''; };
 $('#auth-btn').onclick = doAuth;
 $('#auth-pass').addEventListener('keydown', e=>{ if(e.key==='Enter') doAuth(); });
+$('#auth-pin').addEventListener('keydown', e=>{ if(e.key==='Enter') doAuth(); });
 /* v18: كود استرجاع الحساب — بيتولد على الجهاز والسيرفر بيخزن بصمته بس */
 function genRecCode(){ const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789'; const b=crypto.getRandomValues(new Uint8Array(16)); let s=''; for(let i=0;i<16;i++){ s+=A[b[i]%A.length]; if(i%4===3&&i<15) s+='-'; } return s; }
 async function sha256hex(t){ const h=await crypto.subtle.digest('SHA-256', enc.encode(t)); return Array.from(new Uint8Array(h)).map(x=>x.toString(16).padStart(2,'0')).join(''); }
@@ -1094,6 +1175,22 @@ function showRecCode(code, after){
   $('#rec-ok').onclick=()=>{ $('#rec-modal').classList.add('hidden'); if(after) after(); };
 }
 let pendingRecCode=null;
+/* v24: مؤشر قوة كلمة السر — تنبيه لطيف بس، مفيش منع ولا رفض لأي كلمة سر */
+function pwMissing(p){
+  const s=String(p==null?'':p), miss=[];
+  if(s.length<8) miss.push('8 حروف على الأقل');
+  if(!/[A-Za-z\u0621-\u064A]/.test(s)) miss.push('حرف');
+  if(!/[0-9]/.test(s)) miss.push('رقم');
+  if(!/[^A-Za-z0-9\u0621-\u064A]/.test(s)) miss.push('علامة');
+  return miss;
+}
+function pwHintText(p){
+  if(!p) return '';
+  const m = pwMissing(p);
+  return m.length
+    ? 'كلمة السر دي سهلة — ناقصها '+m.join(' و')+'. مش شرط، بس حسابك يبقى أأمن لو حطيتهم.'
+    : 'كلمة السر دي قوية ✅';
+}
 async function doAuth(){
   const username=$('#auth-user').value.trim(), password=$('#auth-pass').value;
   $('#auth-err').textContent='';
@@ -1101,13 +1198,18 @@ async function doAuth(){
   $('#auth-btn').disabled=true;
   try{
     const body={username,password};
+    const pinEl=$('#auth-pin');
+    if(authMode==='login' && !pinEl.classList.contains('hidden') && pinEl.value.trim()) body.pin=pinEl.value.trim();
     if(authMode==='register'){ pendingRecCode=genRecCode(); body.recHash=await sha256hex(pendingRecCode.replace(/-/g,'')); }
     const r = await fetch('/api/'+authMode, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d = await r.json();
+    // v22: الحساب عليه تحقق بخطوتين — نظهر خانة الكود
+    if(d.needPin){ pinEl.classList.remove('hidden'); pinEl.focus(); $('#auth-err').textContent = r.ok ? 'الحساب ده عليه تحقق بخطوتين — اكتب الكود' : (d.error||'كود التحقق غلط'); return; }
     if(!r.ok){ $('#auth-err').textContent=d.error||'حصل خطأ'; return; }
     localStorage.setItem('wasel-token', d.token);
     localStorage.setItem('wasel-user', d.username);
-    const go=()=>startApp(d.token, d.username);
+    if(authMode==='register' && pwMissing(password).length){ try{ toast(pwHintText(password)); }catch(e){} }
+    const go=()=>startApp(d.token, d.username, password);
     if(authMode==='register' && pendingRecCode){ const c=pendingRecCode; pendingRecCode=null; showRecCode(c, go); }
     else go();
   }catch(e){ $('#auth-err').textContent='مشكلة في الاتصال بالسيرفر'; }
@@ -1149,10 +1251,32 @@ async function openBackup(b, pw){
   return JSON.parse(dec.decode(pt));
 }
 async function installKeys(username, o){
-  const privateKey = await crypto.subtle.importKey('jwk', o.priv, {name:'ECDH',namedCurve:'P-256'}, true, ['deriveKey']);
-  const publicKey = await crypto.subtle.importKey('jwk', o.pub, {name:'ECDH',namedCurve:'P-256'}, true, []);
-  const pair = { privateKey, publicKey, publicKeyJwk:o.pub };
-  await idbSet('kp:'+username, pair); state.keyPair=pair; state.sharedKeys={}; state.secCodes={};
+  const pair = await keysFromJwks(o);
+  await keySave(username, pair);
+  state.keyPair=pair; state.sharedKeys={}; state.secCodes={};
+}
+/* v24: لف المفتاح الخاص بكلمة سر الحساب — اللف بيحصل في المتصفح، والسيرفر بياخد blob مقفول بس.
+   نفس الـ KDF بتاع نسخة الاسترجاع (PBKDF2-SHA256، 600 ألف دورة). */
+async function makeKeyWrap(password){
+  const priv = await crypto.subtle.exportKey('jwk', state.keyPair.privateKey);
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const k = await bkKey(password, salt, BK_ITER);
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM',iv}, k, enc.encode(JSON.stringify({priv, pub:state.keyPair.publicKeyJwk})));
+  return { salt:b64e(salt), iv:b64e(iv), ct:b64e(ct), iter:BK_ITER };
+}
+async function openKeyWrap(w, password){
+  const k = await bkKey(password, new Uint8Array(b64d(w.salt)), w.iter);
+  const pt = await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(b64d(w.iv))}, k, b64d(w.ct));
+  return JSON.parse(dec.decode(pt));
+}
+async function uploadKeyWrap(password, socket){
+  const s = socket || state.socket;
+  if(!s || !state.keyPair) throw new Error('no-key');
+  const w = await makeKeyWrap(password);
+  const r = await pTimeout(emitP(s, 'keywrap:set', w), 8000, null);
+  if(!r || !r.ok) throw new Error('wrap-set');
+  state.hasKeyWrap = true;
+  return true;
 }
 // نافذة طلب كلمة سر. mode: 'restore' | 'create'
 function pwModal(mode, opts){
@@ -1182,6 +1306,8 @@ function pwModal(mode, opts){
   });
 }
 function emitP(socket, ev, data){ return new Promise(res=> data===undefined ? socket.emit(ev,res) : socket.emit(ev,data,res)); }
+/* v24: مهلة للسيرفر — لو السيرفر لسه مش متحدث ومش بيرد على حدث، الدخول ميتعلّقش */
+function pTimeout(p, ms, fb){ return Promise.race([p, new Promise(r=>setTimeout(()=>r(fb), ms))]); }
 async function createBackupFlow(socket, replace){
   const ok = await pwModal('create', {replace, run: async pw=>{
     const b = await makeBackup(pw);
@@ -1192,21 +1318,76 @@ async function createBackupFlow(socket, replace){
   if(ok) toast('النسخة الاحتياطية اتحفظت 🔑');
   return ok;
 }
-async function setupKeys(socket, username){
+async function setupKeys(socket, username, password){
   if(state.keyPair) return;
-  const saved = await idbGet('kp:'+username);
-  if(saved && saved.privateKey){ state.keyPair=saved; return; }
-  const r = await emitP(socket,'backup:get');
-  if(r && r.backup){
-    const ok = await pwModal('restore', {run: async pw=>{ const o = await openBackup(r.backup, pw); await installKeys(username, o); return true; }});
-    if(ok){ toast('رسايلك القديمة رجعت ✅'); return; }
+  /* v24: ترتيب استرجاع المفتاح:
+     1) مفتاح على الجهاز → نستخدمه، ونتأكد إن فيه نسخة ملفوفة بكلمة سر الحساب (ونصلحها لو بايظة)
+     2) مفيش مفتاح + فيه نسخة ملفوفة → نفكها بكلمة السر المكتوبة في الدخول، من غير أي خطوة زيادة
+     3) مفيش ملفوفة + فيه نسخة احتياطية بكلمة سر الاسترجاع → نافذة الاسترجاع (الاحتياطي)
+     4) مفيش حاجة خالص → مفتاح جديد */
+  const saved = await keyLoad(username);
+  const rw = await pTimeout(emitP(socket,'keywrap:get'), 3000, { wrap:null });
+  const wrap = (rw && rw.wrap) || null;
+  const rb = await emitP(socket,'backup:get');
+  const bk = (rb && rb.backup) || null;
+  state.hasKeyBackup = !!bk; state.hasKeyWrap = !!wrap;
+
+  if(saved){
+    state.keyPair = saved;
+    if(!password) return;
+    if(!wrap){ try{ await uploadKeyWrap(password, socket); }catch(e){} return; }
+    let w=null; try{ w = await openKeyWrap(wrap, password); }catch(e){ w=null; }
+    if(!w){ try{ await uploadKeyWrap(password, socket); }catch(e){} return; }   // ملفوفة بكلمة قديمة → تتبدل
+    const my = saved.publicKeyJwk || {};
+    if(w.pub && my.x && w.pub.x === my.x) return;                               // نفس المفتاح، تمام
+    const srv = await emitP(socket,'get-pubkey', username);
+    if(srv && srv.publicKey && w.pub && srv.publicKey.x === w.pub.x){
+      /* الحساب بقى على المفتاح التاني (جهاز تاني سجل دخول بمفتاحه) — بنتبعه عشان رسايله القديمة ترجع هنا */
+      try{
+        /* بنسيب نسخة من مفتاح الجهاز القديم قبل ما نستبدله — مش بيتمسح، بس مفيش واجهة ليه دلوقتي */
+        try{ const cur = await keyLoad(username); if(cur) await keySave(username+':prev', cur); }catch(e){}
+        await installKeys(username, w); socket.emit('pubkey', state.keyPair.publicKeyJwk); state.keyAdopted=true; return;
+      }catch(e){}
+    }
+    try{ await uploadKeyWrap(password, socket); }catch(e){}
+    return;
+  }
+
+  if(wrap){
+    let w=null;
+    if(password){ try{ w = await openKeyWrap(wrap, password); }catch(e){ w=null; } }
+    if(!w) w = await askAccountPassword(wrap);
+    if(w){
+      await installKeys(username, w);
+      socket.emit('pubkey', state.keyPair.publicKeyJwk);
+      toast('رسايلك رجعت ✅');
+      return;
+    }
+  }
+  if(bk){
+    const res = await keyRestoreModal(username, bk, 'login');
+    if(res==='ok'){
+      toast('رسايلك القديمة رجعت ✅');
+      if(password){ try{ await uploadKeyWrap(password, socket); }catch(e){} }
+      return;
+    }
+    await ensureKeys(username);
+    socket.emit('pubkey', state.keyPair.publicKeyJwk);
+    state.keyLocked = true;
+    if(password){ try{ await uploadKeyWrap(password, socket); }catch(e){} }
+    return;
   }
   await ensureKeys(username);
-  if(!(r && r.backup)){ socket.emit('pubkey', state.keyPair.publicKeyJwk); createBackupFlow(socket,false); }
+  socket.emit('pubkey', state.keyPair.publicKeyJwk);
+  if(password){ try{ await uploadKeyWrap(password, socket); }catch(e){} }
+  createBackupFlow(socket,false);
 }
 $('#btn-backup').onclick=async()=>{
   if(!state.keyPair) return toast('التشفير مش جاهز');
   const r = await emitP(state.socket,'backup:get');
+  /* v23: لو المفتاح اللي على الجهاز جديد ومش مرجّع، النسخة القديمة فيها مفتاح الرسايل القديمة —
+     الحفظ فوقيها بيمسحها للأبد، فبنأكد الأول */
+  if(r && r.backup && state.keyLocked && !confirm('النسخة الاحتياطية اللي على السيرفر فيها مفتاح رسايلك القديمة. لو حفظت نسخة جديدة دلوقتي، القديمة بتتمسح والرسايل القديمة مش هتترجع. تكمل؟')) return;
   createBackupFlow(state.socket, !!(r&&r.backup));
 };
 
@@ -1242,6 +1423,68 @@ async function setupPush(socket){
 
 
 /* ---------- الإعدادات ---------- */
+/* v21: شاشة الإعدادات على نمط واتساب — قائمة أقسام، وكل قسم بيفتح لوحده. عرض فقط، مفيش تغيير في الوظائف */
+var SET_SECTIONS=[
+  {key:'account', icon:'👤', name:'الحساب', hint:'البروفايل، التحقق بخطوتين، كلمة السر، الحذف', rows:['set-user','set-bio','set-old','set-rec','set-pin-btn','set-del','set-logout']},
+  {key:'privacy', icon:'🔒', name:'الخصوصية', hint:'آخر ظهور، متصل الآن، الحالات، القفل، الحظر', rows:['set-ls','pv-profile','st-aud','set-lock-btn','set-backup','set-key-restore','set-auto-btn']},
+  {key:'chats', icon:'💬', name:'الدردشات والمظهر', hint:'الخلفية، الخط، النسخ الاحتياطي', rows:['set-theme','cs-font','set-export','set-import']},
+  {key:'notif', icon:'🔔', name:'الإشعارات', hint:'التنبيهات والنغمات والكتم', rows:['set-push','nf-all','set-ring','set-msg','set-native-notif-btn']},
+  {key:'storage', icon:'🗄️', name:'التخزين والبيانات', hint:'مساحة المرفقات وعدّاد النت', rows:['set-stor-btn','set-net-reset']},
+  {key:'devices', icon:'📱', name:'الأجهزة المتصلة', hint:'شوف واطلّع أجهزتك', rows:['set-dev-btn']},
+  {key:'calls', icon:'📞', name:'المكالمات', hint:'اختبار الاتصال (TURN)', rows:['set-turn-test']},
+  {key:'help', icon:'ℹ️', name:'المساعدة', hint:'عن واصل وإزاي تستخدمه', rows:[]}
+];
+function setRowOf(id){ const el=document.getElementById(id); return el ? el.closest('.set-row') : null; }
+(function initSettingsNav(){
+  const box=document.querySelector('#settings-modal .box'); if(!box) return;
+  const h3=box.querySelector('h3');
+  const rows=[].slice.call(box.querySelectorAll('.set-row'));
+  const ver=document.getElementById('set-version');
+  const back=document.createElement('button'); back.id='set-home-back'; back.className='icon-btn hidden'; back.textContent='→'; back.title='رجوع';
+  box.insertBefore(back, h3);
+  const home=document.createElement('div'); home.id='set-home';
+  const card=document.createElement('button'); card.className='prof-card'; card.type='button';
+  card.innerHTML='<div class="avatar" id="set-home-av"></div><div><div class="nm" id="set-home-nm"></div><div class="hnt">البروفايل وإعدادات الحساب</div></div>';
+  card.onclick=()=>showSetSec(SET_SECTIONS[0]);
+  home.appendChild(card);
+  SET_SECTIONS.forEach(sec=>{
+    const b=document.createElement('button'); b.className='set-sec'; b.type='button';
+    b.innerHTML='<span class="ic">'+sec.icon+'</span><span><div class="nm">'+sec.name+'</div><div class="hnt">'+sec.hint+'</div></span>';
+    b.onclick=()=>showSetSec(sec);
+    home.appendChild(b);
+  });
+  box.insertBefore(home, rows[0] || null);
+  const help=document.createElement('div'); help.id='set-help'; help.className='set-help'; help.style.display='none';
+  help.innerHTML='<p><b>واصل</b> — محادثات ومكالمات مشفرة طرف-لطرف. السيرفر مش بيقرا رسايلك.</p>'
+    +'<p>· لدعوة حد: ابعتله رابط التطبيق، وبعد ما يعمل حساب دوّر عليه بالاسم أو برقمه المكوّن من 8 أرقام.</p>'
+    +'<p>· فعّل كود استرجاع الحساب من قسم الحساب عشان متفقدش حسابك لو نسيت كلمة السر.</p>'
+    +'<p>· الرسايل بتتخزن مشفرة، والنسخة الاحتياطية من المفتاح في قسم الخصوصية بترجّع رسايلك على جهاز جديد.</p>'
+    +'<p class="hint">واصل · إصدار 24</p>';
+  box.insertBefore(help, ver || null);
+  function showSetHome(){
+    home.style.display=''; help.style.display='none';
+    rows.forEach(r=>{ r.style.display='none'; });
+    if(ver) ver.style.display='';
+    back.classList.add('hidden');
+    h3.textContent='الإعدادات';
+    const av=document.getElementById('set-home-av'), src=document.getElementById('set-av');
+    if(av&&src){ av.style.cssText=src.style.cssText; av.textContent=src.textContent; }
+    const nm=document.getElementById('set-home-nm'), su=document.getElementById('set-user');
+    if(nm&&su) nm.textContent=su.textContent||'';
+  }
+  function showSetSec(sec){
+    home.style.display='none'; help.style.display='none';
+    rows.forEach(r=>{ r.style.display='none'; });
+    sec.rows.forEach(id=>{ const r=setRowOf(id); if(r) r.style.display=''; });
+    if(sec.key==='help') help.style.display='';
+    if(ver) ver.style.display='none';
+    back.classList.remove('hidden');
+    h3.textContent=sec.icon+' '+sec.name;
+  }
+  back.onclick=showSetHome;
+  document.getElementById('btn-settings').addEventListener('click', ()=>setTimeout(showSetHome,0));
+  window._setNav={home:showSetHome, sec:showSetSec};
+})();
 async function pushState(){
   if(!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
   if(Notification.permission==='denied') return 'denied';
@@ -1299,8 +1542,15 @@ $('#set-push-test').onclick=()=>state.socket.emit('push:test', r=>toast(r&&r.ok?
 $('#set-pass').onclick=()=>{
   const o=$('#set-old').value, n=$('#set-new').value;
   if(!o||!n) return toast('اكتب كلمتين السر');
-  state.socket.emit('pass:change',{old:o,new:n}, r=>{
-    if(r&&r.ok){ $('#set-old').value=''; $('#set-new').value=''; toast('كلمة السر اتغيرت ✅'); }
+  state.socket.emit('pass:change',{old:o,new:n}, async r=>{
+    if(r&&r.ok){
+      $('#set-old').value=''; $('#set-new').value=''; toast('كلمة السر اتغيرت ✅');
+      const weak = pwMissing(n);
+      if(weak.length) toast(pwHintText(n));
+      /* v24: السيرفر مسح النسخة الملفوفة القديمة — بنلف المفتاح بكلمة السر الجديدة فورًا */
+      try{ await uploadKeyWrap(n); state.hasKeyWrap=true; try{ paintAutoRow(); }catch(_){} }
+      catch(e){ state.hasKeyWrap=false; try{ paintAutoRow(); }catch(_){} toast('اتغيرت، بس الاسترجاع التلقائي مش متحدث — النسخة الاحتياطية بكلمة سر الاسترجاع لسه شغالة'); }
+    }
     else toast((r&&r.error)||'فشل التغيير');
   });
 };
@@ -1356,22 +1606,29 @@ function drawAdd(q){
     });
     return;
   }
-  state.socket.emit('users', users=>{
-    state.users=applyProf(users);
-    const ql=(q||'').toLowerCase();
-    const list=users.filter(u=>u.username!==state.me && (!ql || u.username.toLowerCase().indexOf(ql)>=0));
+  // v20: مفيش عرض لكل الحسابات. الاختيارات بتيجي من بحث السيرفر بس.
+  const ql=(q||'').trim();
+  box.innerHTML='';
+  if(!ql){
+    const grow=document.createElement('div'); grow.className='chat-item';
+    grow.appendChild(makeAvatar('👥','avatar gavatar'));
+    const ginfo=document.createElement('div'); ginfo.className='info';
+    ginfo.innerHTML='<div class="name">👥 مجموعة جديدة</div><div class="last">اعمل مجموعة واختار الأعضاء</div>';
+    grow.appendChild(ginfo);
+    grow.onclick=()=>{ $('#add-modal').classList.add('hidden'); openGroupModal(); };
+    box.appendChild(grow);
+    const hint=document.createElement('div'); hint.className='hint'; hint.style.padding='12px';
+    hint.textContent='اكتب اسم الشخص أو رقمه المكوّن من 8 أرقام عشان تلاقيه.';
+    box.appendChild(hint);
+    return;
+  }
+  if(ql.length<2){ box.innerHTML='<div class="hint" style="padding:12px">اكتب حرفين على الأقل.</div>'; return; }
+  state.socket.emit('users:search', ql, r=>{
+    if(($('#add-name').value||'').trim()!==ql) return;
+    if(!Array.isArray(r)){ box.innerHTML='<div class="hint" style="padding:12px">'+esc((r&&r.error)||'حصل خطأ. جرّب تاني')+'</div>'; return; }
+    if(!r.length){ box.innerHTML='<div class="hint" style="padding:12px">مفيش حد بالاسم ده. ممكن تلاقيه برقمه لو معاك.</div>'; return; }
     box.innerHTML='';
-    if(!ql){
-      const grow=document.createElement('div'); grow.className='chat-item';
-      grow.appendChild(makeAvatar('👥','avatar gavatar'));
-      const ginfo=document.createElement('div'); ginfo.className='info';
-      ginfo.innerHTML='<div class="name">👥 مجموعة جديدة</div><div class="last">اعمل مجموعة واختار الأعضاء</div>';
-      grow.appendChild(ginfo);
-      grow.onclick=()=>{ $('#add-modal').classList.add('hidden'); openGroupModal(); };
-      box.appendChild(grow);
-    }
-    if(!list.length){ box.innerHTML='<div class="hint" style="padding:12px">مفيش حد بالاسم ده. لازم يعمل حساب من نفس الرابط الأول.</div>'; return; }
-    list.forEach(u=>{
+    r.forEach(u=>{
       const row=document.createElement('div'); row.className='chat-item'; row.dataset.name=u.username;
       row.appendChild(makeAvatar(u.username));
       const info=document.createElement('div'); info.className='info';
@@ -1437,7 +1694,7 @@ $('#set-del').onclick=()=>{
 };
 
 /* ---------- تشغيل التطبيق ---------- */
-async function startApp(token, username){
+async function startApp(token, username, password){
   state.token=token; state.me=username; loadUnread();
   $('#auth-screen').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#me-name').textContent=username;
@@ -1446,9 +1703,9 @@ async function startApp(token, username){
   socket.on('connect', ()=>{ socket.emit('auth', token, async r=>{
     if(r && r.error){ toast(r.error); localStorage.removeItem('wasel-token'); location.reload(); return; }
     state.num = (r && r.num) || ''; state.priv = (r && r.priv) || {}; try{ updateNumUI(); }catch(e){}
-    state.blocked = (r && r.blocked) || []; state.hasRecovery = !!(r && r.hasRecovery);
+    state.blocked = (r && r.blocked) || []; state.hasRecovery = !!(r && r.hasRecovery); state.hasPin = !!(r && r.hasPin);
     state.profile = (r && r.profile) || state.profile; state.profile.bio=''; state.profile.avatar=null; state.prefs = (r && r.prefs) || state.prefs; setAv($('#me-avatar'),username);
-    try{ await setupKeys(socket, username); }
+    try{ await setupKeys(socket, username, password); }
     catch(e){ toast('متصفحك مش بيدعم التشفير — حدّث المتصفح'); }
     if(state.keyPair) socket.emit('pubkey', state.keyPair.publicKeyJwk);
     await loadMyProfile();
@@ -1638,6 +1895,7 @@ function refreshStrip(force){
 function renderChats(users){
   state.users=applyProf(users);
   const ol=$('#side-list'); ol.innerHTML='';
+  try{ paintKeyBanner(ol); }catch(e){}
   const items=[];
   (state.groups||[]).forEach(g=>{ const k='g:'+g.id; const ch=state.chats[k];
     items.push({key:k, group:g, last:(ch&&ch.msgs.length)?ch.msgs[ch.msgs.length-1]:null}); });
@@ -1755,8 +2013,8 @@ async function decorateMsg(m){
   if(m.deleted){ m.dec=null; return; }
   if(!m.ciphertext){ m.dec=m.dec||null; return; }
   const other = m.gid ? m.from : (m.from===state.me ? m.to : m.from);
-  try{ m.dec = await decryptFrom(other, m); }
-  catch(e){ m.dec = null; }
+  try{ m.dec = await decryptFrom(other, m); if(state.lockedIds) state.lockedIds.delete(m.id); }
+  catch(e){ m.dec = null; if(m.ciphertext){ (state.lockedIds=state.lockedIds||new Set()).add(m.id); } }
 }
 async function openGroup(key){
   const g = groupOf(key);
@@ -2251,7 +2509,10 @@ async function sealStatus(payload){
   const raw=b64e(await crypto.subtle.exportKey('raw',k));
   const us=await emitP(state.socket,'users'); const keys={}; let others=0;
   const names=(us||[]).filter(u=>u.hasKey||u.username===state.me).map(u=>u.username); if(names.indexOf(state.me)<0) names.push(state.me);
-  for(const n of names){ try{ keys[n]=await encryptFor(n,{k:raw}); if(n!==state.me) others++; }catch(e){} }
+  // v22: خصوصية الحالات — الكل / الكل ما عدا / محددين بس (نفس فكرة واتساب)
+  const _am=(state.priv&&state.priv.stAudMode)||'all', _al=(state.priv&&state.priv.stAudList)||[];
+  const aud=_am==='except' ? names.filter(n=>n===state.me||_al.indexOf(n)<0) : _am==='only' ? names.filter(n=>n===state.me||_al.indexOf(n)>=0) : names;
+  for(const n of aud){ try{ keys[n]=await encryptFor(n,{k:raw}); if(n!==state.me) others++; }catch(e){} }
   return {body:{ciphertext:b64e(ct),iv:b64e(iv)}, keys, others};
 }
 const stCache={};
@@ -2468,6 +2729,19 @@ function bindCallEvents(socket){
     $('#call-status').textContent='بيتوصل…'; armWatchdog();
   });
   socket.on('call:ice', d=>{ if(!d.candidate) return; if(pc && pc.remoteDescription) pc.addIceCandidate(d.candidate).catch(()=>{}); else pendingIce.push(d.candidate); });
+  socket.on('call:reneg', async d=>{
+    if(!pc || !state.call || !d || !d.sdp) return;
+    try{
+      await pc.setRemoteDescription(d.sdp);
+      pendingIce.splice(0).forEach(x=>pc.addIceCandidate(x).catch(()=>{}));
+      const ans=await pc.createAnswer(); await pc.setLocalDescription(ans);
+      state.socket.emit('call:reneg:answer',{id:state.call.id, sdp:ans});
+    }catch(e){}
+  });
+  socket.on('call:reneg:answer', async d=>{
+    if(!pc || !d || !d.sdp) return;
+    try{ await pc.setRemoteDescription(d.sdp); }catch(e){}
+  });
   socket.on('call:end', d=>{ endCallUI(d.reason==='busy'?'مشغول':(d.reason==='rejected'?'المكالمة اترفضت':d.reason==='missed'?'مفيش رد':'انتهت المكالمة')); });
 }
 $('#btn-voice').onclick=()=>state.peer && (isG(state.peer)?startGCall('audio'):startCall(state.peer,'audio'));
@@ -2528,7 +2802,14 @@ function makePC(){
   p.onconnectionstatechange=()=>{ if(p.connectionState==='connected') callConnected(); if(p.connectionState==='disconnected' && state.call && state.call.live) $('#call-status').textContent='الشبكة ضعيفة…'; if(p.connectionState==='connected' && state.call && state.call.live) $('#call-status').textContent='متصل'; if(p.connectionState==='failed' && state.call){ state.socket.emit('call:end',{id:state.call.id,reason:'ended'}); endCallUI('الاتصال فشل (الشبكة مش سامحة). جرب واي فاي أو ابعتلي أضيف TURN'); } };
   p.ontrack=e=>{
     const stream=e.streams[0];
-    if(state.call && state.call.type==='video'){ const v=$('#remote-video'); v.srcObject=stream; v.classList.remove('hidden'); }
+    if(e.track && e.track.kind==='video'){
+      if(state.call) state.call.type='video';
+      const a=$('#remote-audio'); a.srcObject=null;
+      const v=$('#remote-video'); v.srcObject=stream; v.classList.remove('hidden');
+      $('#call-overlay').classList.add('has-video');
+      $('#btn-vid').classList.add('hidden'); if(localStream && localStream.getVideoTracks().length) $('#btn-cam').classList.remove('hidden');
+    }
+    else if(state.call && state.call.type==='video'){ const v=$('#remote-video'); v.srcObject=stream; v.classList.remove('hidden'); $('#call-overlay').classList.add('has-video'); }
     else { const a=$('#remote-audio'); a.srcObject=stream; }
   };
   return p;
@@ -2539,6 +2820,7 @@ async function setupMedia(type){
     if(type==='video'){ const v=$('#local-video'); v.srcObject=localStream; v.classList.remove('hidden'); }
     $('#btn-mute').classList.remove('hidden');
     if(type==='video') $('#btn-cam').classList.remove('hidden');
+    else $('#btn-vid').classList.remove('hidden');
     return true;
   }catch(e){ toast('محتاج إذن المايك'+(type==='video'?' والكاميرا':'')); endCallUI('مفيش إذن'); return false; }
 }
@@ -2550,7 +2832,7 @@ function showCallUI(status, incoming){
   const av=$('#call-avatar'); av.textContent=initial(c.peer); av.style.background=colorFor(c.peer);
   $('#btn-accept').classList.toggle('hidden', !incoming);
   $('#call-timer').classList.add('hidden');
-  $('#btn-mute').classList.add('hidden'); $('#btn-cam').classList.add('hidden');
+  $('#btn-mute').classList.add('hidden'); $('#btn-cam').classList.add('hidden'); $('#btn-vid').classList.add('hidden');
 }
 $('#btn-accept').onclick=()=>{ if(gcall&&gcall.incoming) gcallAccept(); else acceptCall(); };
 $('#btn-end').onclick=()=>{
@@ -2565,9 +2847,31 @@ $('#btn-mute').onclick=function(){
 };
 $('#btn-cam').onclick=function(){
   const st=localStream||(gcall&&gcall.local); if(!st) return;
-  const t=st.getVideoTracks()[0]; if(!t) return; t.enabled=!t.enabled;
+  const t=st.getVideoTracks()[0];
+  if(!t){ if(state.call && !gcall) return upgradeToVideo(); return; }
+  t.enabled=!t.enabled;
   this.classList.toggle('off', !t.enabled);
 };
+$('#btn-vid').onclick=()=>upgradeToVideo();
+// v20: تحويل مكالمة الصوت لفيديو في نص المكالمة (بعث عرض جديد للطرف التاني)
+async function upgradeToVideo(){
+  if(!pc || !state.call || gcall) return;
+  if(localStream && localStream.getVideoTracks().length) return;
+  if(!state.call.live) return toast('استنى لحد ما المكالمة تتوصل الأول');
+  let track;
+  try{ const vs=await navigator.mediaDevices.getUserMedia({video:true}); track=vs.getVideoTracks()[0]; }
+  catch(e){ return toast('محتاج إذن الكاميرا'); }
+  if(!track) return;
+  localStream.addTrack(track);
+  pc.addTrack(track, localStream);
+  const v=$('#local-video'); v.srcObject=localStream; v.classList.remove('hidden');
+  state.call.type='video';
+  $('#btn-vid').classList.add('hidden'); $('#btn-cam').classList.remove('hidden');
+  try{
+    const offer=await pc.createOffer(); await pc.setLocalDescription(offer);
+    state.socket.emit('call:reneg',{id:state.call.id, sdp:offer});
+  }catch(e){ toast('الفيديو معملش تفاوض. جرب تاني'); }
+}
 function startCallTimer(){
   $('#call-status').textContent='متصل';
   $('#call-timer').classList.remove('hidden');
@@ -2582,7 +2886,7 @@ function endCallUI(note){
   if(pc){ pc.close(); pc=null; }
   $('#remote-video').classList.add('hidden'); $('#local-video').classList.add('hidden');
   if(note) toast(note);
-  $('#call-overlay').classList.add('hidden');
+  $('#call-overlay').classList.add('hidden'); $('#call-overlay').classList.remove('has-video'); $('#btn-vid').classList.add('hidden');
   const hadCall=!!state.call;
   state.call=null;
   if(hadCall && state.tab==='calls') setTimeout(loadCalls, 400);
@@ -2858,7 +3162,21 @@ function getTTL(k){ return (loadTTL()[k])||0; }
 function setTTL(k,sec){ const m=loadTTL(); if(sec) m[k]=sec; else delete m[k]; try{ localStorage.setItem('wasel-ttl', JSON.stringify(m)); }catch(e){} }
 function ttlLabel(sec){ return sec===10?'١٠ ثواني':sec===60?'دقيقة':sec===3600?'ساعة':sec===86400?'يوم':sec===604800?'أسبوع':''; }
 function isPinned(k){ return (state.prefs.pins||[]).indexOf(k)>=0; }
-function isMuted(k){ return (state.prefs.mutes||[]).indexOf(k)>=0; }
+/* v22: الكتم بمدة (8 ساعات / أسبوع / دائم) — الصيغة القديمة (نص) بتتعامل كدائم */
+function muteEntry(k){ const a=(state.prefs&&state.prefs.mutes)||[]; for(const e of a){ if(e===k) return {k:k,until:0}; if(e&&e.k===k) return e; } return null; }
+function isMuted(k){ const e=muteEntry(k); return !!(e&&(!e.until||e.until>Date.now())); }
+function setMute(k,until){ state.prefs.mutes=((state.prefs&&state.prefs.mutes)||[]).filter(e=>!(e===k||(e&&e.k===k))); if(until!==null) state.prefs.mutes.push(until?{k:k,until:until}:k); state.socket.emit('prefs:set',state.prefs,function(){}); refreshSidebar(); }
+function pickMuteDur(k,done){
+  let m=document.getElementById('mute-modal');
+  if(!m){ m=document.createElement('div'); m.id='mute-modal'; m.className='modal hidden';
+    m.innerHTML='<div class="box"><h3>🔕 كتم الإشعارات</h3><div class="hint" style="margin-bottom:10px">اختار مدة الكتم:</div><button data-d="8h">8 ساعات</button><button data-d="1w">أسبوع</button><button data-d="0">دائمًا</button><button class="alt" data-d="x" style="background:var(--panel2);color:var(--text)">إلغاء</button></div>';
+    document.body.appendChild(m);
+    m.addEventListener('click',e=>{ if(e.target===m) m.classList.add('hidden'); }); }
+  m.querySelectorAll('button[data-d]').forEach(b=>b.onclick=()=>{ const d=b.dataset.d; m.classList.add('hidden'); if(d==='x') return;
+    const until=d==='8h'?Date.now()+8*3600e3:d==='1w'?Date.now()+7*864e5:0;
+    setMute(k,until); toast('اتكتمت '+(d==='0'?'دائمًا':d==='8h'?'لـ 8 ساعات':'لأسبوع')); if(done) done(); });
+  m.classList.remove('hidden');
+}
 function openTTLPicker(k,onDone){
   const t=document.createElement('div'); t.className='modal';
   t.innerHTML='<div class="box"><h3>⏳ رسايل بتختفي</h3><div class="hint">الرسايل الجديدة في المحادثة دي هتتمسح من السيرفر ومن الأجهزة بعد المدة اللي هتختارها. اللي قدامك يقدر يصوّر الشاشة، فدي مش حماية كاملة.</div><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><button data-ttl="10">١٠ ثواني (للتجربة)</button><button data-ttl="3600">ساعة</button><button data-ttl="86400">يوم</button><button data-ttl="604800">أسبوع</button><button data-ttl="0" class="alt" style="background:var(--panel2);color:var(--text)">قفل الاختفاء</button></div></div>';
@@ -2885,7 +3203,7 @@ $('#btn-opts').onclick=()=>{
   const arch=loadArchive()[k];
   if(arch){ const ab=box.querySelector('#o-arch'); ab.classList.remove('hidden'); ab.textContent='🗂 النسخة المسترجعة ('+arch.msgs.length+')'; ab.onclick=()=>{ box.remove(); openArchiveModal(k); }; }
   box.querySelector('#o-pin').onclick=()=>{ togglePref('pins',k); upd(); };
-  box.querySelector('#o-mute').onclick=()=>{ togglePref('mutes',k); upd(); };
+  box.querySelector('#o-mute').onclick=()=>{ if(isMuted(k)){ setMute(k,null); toast('الكتم اتلغى'); upd(); } else pickMuteDur(k,upd); };
   box.querySelector('#o-ttl').onclick=()=>{ box.remove(); openTTLPicker(k); };
   box.querySelector('#o-find').onclick=()=>{ box.remove(); $('#btn-search').click(); };
   box.querySelector('#o-x').onclick=()=>box.remove();
@@ -2963,7 +3281,7 @@ function openContactPage(k){
     $('#cp-ttl').textContent='⏳ رسايل بتختفي: '+(getTTL(k)?ttlLabel(getTTL(k)):'مقفولة');
     $('#cp-block').textContent=isBlocked(k)?'✅ إلغاء الحظر':'🚫 حظر'; };
   updCp();
-  $('#cp-mute').onclick=()=>{ togglePref('mutes',k); updCp(); };
+  $('#cp-mute').onclick=()=>{ if(isMuted(k)){ setMute(k,null); toast('الكتم اتلغى'); updCp(); } else pickMuteDur(k,updCp); };
   $('#cp-ttl').onclick=()=>openTTLPicker(k,updCp);
   $('#cp-sec').onclick=()=>showSecModal(k);
   $('#cp-block').onclick=()=>{ $('#contact-page').classList.add('hidden'); $('#btn-block').onclick(); };
@@ -3283,19 +3601,31 @@ if(savedToken && savedUser) startApp(savedToken, savedUser);
     draw();
   };
   /* ---- لوحة الإعدادات ---- */
-  function mutedList(){ const l=$('#nf-muted'); l.innerHTML=''; const a=(state.prefs&&state.prefs.mutes)||[]; if(!a.length){ l.innerHTML='<div class="hint">مفيش</div>'; return; }
-    a.forEach(k=>{ const g=isG(k)?groupOf(k):null; const row=document.createElement('div'); row.className='mini-row'; row.innerHTML='<span>'+esc(g?g.name:k)+'</span>'; const b=document.createElement('button'); b.className='alt'; b.textContent='إلغاء الكتم'; b.onclick=()=>{ togglePref('mutes',k); mutedList(); }; row.appendChild(b); l.appendChild(row); }); }
+  function mutedList(){ const l=$('#nf-muted'); l.innerHTML=''; const a=((state.prefs&&state.prefs.mutes)||[]).map(e=>typeof e==='string'?{k:e,until:0}:e).filter(e=>e&&(!e.until||e.until>Date.now())); if(!a.length){ l.innerHTML='<div class="hint">مفيش</div>'; return; }
+    a.forEach(e=>{ const k=e.k; const g=isG(k)?groupOf(k):null; const left=e.until?(' — لحد '+new Date(e.until).toLocaleDateString('ar-EG',{day:'numeric',month:'short'})):' — دائم'; const row=document.createElement('div'); row.className='mini-row'; row.innerHTML='<span>'+esc(g?g.name:k)+left+'</span>'; const b=document.createElement('button'); b.className='alt'; b.textContent='إلغاء الكتم'; b.onclick=()=>{ setMute(k,null); mutedList(); }; row.appendChild(b); l.appendChild(row); }); }
   function blockedList(){ const l=$('#pv-blocked'); l.innerHTML=''; const a=state.blocked||[]; if(!a.length){ l.innerHTML='<div class="hint">مفيش</div>'; return; }
     a.forEach(n=>{ const row=document.createElement('div'); row.className='mini-row'; row.innerHTML='<span>'+esc(n)+'</span>'; const b=document.createElement('button'); b.className='alt'; b.textContent='إلغاء الحظر'; b.onclick=()=>state.socket.emit('block',{username:n,on:false},r=>{ if(r&&r.blocked){ state.blocked=r.blocked; } blockedList(); }); row.appendChild(b); l.appendChild(row); }); }
   function fillSettings(){
     const n=NF(); ['all','preview','sound','vibrate','groups','calls'].forEach(k=>{ $('#nf-'+k).checked=!!n[k]; }); mutedList();
-    const p=state.priv||{}; $('#pv-profile').value=p.profile||'all'; $('#pv-groupAdd').value=p.groupAdd||'all'; $('#pv-receipts').checked=p.receipts!==false; $('#pv-typing').checked=p.typing!==false; $('#pv-shield').checked=!!LS('wasel-shield',false); blockedList();
+    const p=state.priv||{}; $('#pv-profile').value=p.profile||'all'; $('#pv-groupAdd').value=p.groupAdd||'all'; $('#pv-online').value=p.online||'all'; $('#pv-receipts').checked=p.receipts!==false; $('#pv-typing').checked=p.typing!==false; $('#pv-shield').checked=!!LS('wasel-shield',false); blockedList(); drawStAud();
     const c=CS(); $('#cs-font').value=c.font; $('#cs-wall').value=c.wall; $('#cs-enter').checked=!!c.enter; $('#cs-dl').value=c.dl; $('#cs-ttl').value=String(c.ttl||0);
+    updPinRow();
     const lk=$('#set-lock-row'), pr=$('#set-priv-row'); if(lk&&pr&&lk.parentNode!==pr.parentNode.querySelector('#set-priv-row')) { if(lk.previousElementSibling!==null) pr.appendChild(lk); }
   }
   ['all','preview','sound','vibrate','groups','calls'].forEach(k=>{ $('#nf-'+k).onchange=e=>{ const o={}; o[k]=e.target.checked; saveNF(o); }; });
   const sp=(o)=>state.socket.emit('priv:set',o,r=>{ if(r&&r.priv) state.priv=r.priv; else toast('معرفتش أحفظ'); });
-  $('#pv-profile').onchange=e=>sp({profile:e.target.value}); $('#pv-groupAdd').onchange=e=>sp({groupAdd:e.target.value});
+  $('#pv-profile').onchange=e=>sp({profile:e.target.value}); $('#pv-groupAdd').onchange=e=>sp({groupAdd:e.target.value}); $('#pv-online').onchange=e=>sp({online:e.target.value});
+  /* v22: خصوصية الحالات */
+  function drawStAud(){ const m=(state.priv&&state.priv.stAudMode)||'all', al=(state.priv&&state.priv.stAudList)||[];
+    const sel=$('#st-aud'); if(!sel) return; sel.value=m;
+    $('#st-aud-hint').textContent = m==='all' ? 'كل جهات اتصالي' : m==='except' ? ('كلهم ما عدا '+al.length) : (al.length+' محددين');
+    const l=$('#st-aud-list'); l.innerHTML=''; if(m==='all') return;
+    (state.users||[]).forEach(u=>{ if(!u||u.username===state.me) return; const on=al.indexOf(u.username)>=0;
+      const row=document.createElement('div'); row.className='mini-row'; const b=document.createElement('button'); b.className='alt'; b.textContent=(on?'✓ ':'')+u.username;
+      b.onclick=()=>{ const a=((state.priv&&state.priv.stAudList)||[]).slice(); const i=a.indexOf(u.username); if(i>=0)a.splice(i,1); else a.push(u.username);
+        state.socket.emit('priv:set',{stAudList:a},r=>{ if(r&&r.priv){ state.priv=r.priv; drawStAud(); } }); };
+      row.appendChild(b); l.appendChild(row); }); }
+  $('#st-aud').onchange=e=>{ state.socket.emit('priv:set',{stAudMode:e.target.value},r=>{ if(r&&r.priv){ state.priv=r.priv; drawStAud(); } }); };
   $('#pv-receipts').onchange=e=>sp({receipts:e.target.checked}); $('#pv-typing').onchange=e=>sp({typing:e.target.checked});
   $('#pv-shield').onchange=e=>SV('wasel-shield',e.target.checked);
   const sc=(k,v)=>{ const c=CS(); c[k]=v; SV('wasel-chatset',c); applyCS(); };
@@ -3305,7 +3635,77 @@ if(savedToken && savedUser) startApp(savedToken, savedUser);
   $('#cs-unarch-all').onclick=()=>{ state.prefs.arch=[]; state.socket.emit('prefs:set',state.prefs,function(){}); refreshSidebar(); toast('رجع الكل'); };
   $('#cs-clear').onclick=()=>{ if(!confirm('تمسح كل المحادثات من الجهاز ده؟ الطرف التاني مش هيتأثر.')) return; const c=cuts(), now=Date.now(); (state.groups||[]).forEach(g=>{ c['g:'+g.id]=now; }); (state.users||[]).forEach(u=>{ c[u.username]=now; }); SV('wasel-cut',c); Object.keys(state.chats||{}).forEach(k=>{ state.chats[k].msgs=[]; }); state.unread={}; try{ saveUnread(); }catch(e){} refreshSidebar(); toast('اتمسحت من الجهاز ده'); };
   $('#cs-backup').onclick=()=>$('#btn-backup').click();
-  const so=$('#settings-modal'); if(so) new MutationObserver(()=>{ if(!so.classList.contains('hidden')) fillSettings(); }).observe(so,{attributes:true,attributeFilter:['class']});
+  /* v22: التحقق بخطوتين */
+  function updPinRow(){ const st=$('#set-pin-status'); if(!st) return; const on=!!state.hasPin;
+    st.textContent=on?'مفعّل ✅ — هيتطلب عند أي تسجيل دخول جديد':'مقفول';
+    $('#set-pin-code').classList.toggle('hidden',on); $('#set-pin-btn').classList.toggle('hidden',on); $('#set-pin-off').classList.toggle('hidden',!on); }
+  $('#set-pin-btn').onclick=()=>{ const pass=$('#set-pin-pass').value, pin=$('#set-pin-code').value.trim();
+    if(!pass||!/^[0-9]{6}$/.test(pin)){ toast('اكتب كلمة السر وكود من 6 أرقام'); return; }
+    state.socket.emit('pin:set',{pass:pass,pin:pin},r=>{ if(r&&r.ok){ state.hasPin=true; updPinRow(); $('#set-pin-pass').value=''; $('#set-pin-code').value=''; toast('التحقق بخطوتين اتفعل ✅'); } else toast((r&&r.error)||'فشل'); }); };
+  $('#set-pin-off').onclick=()=>{ const pass=$('#set-pin-pass').value; if(!pass){ toast('اكتب كلمة السر الحالية'); return; }
+    state.socket.emit('pin:set',{pass:pass,pin:null},r=>{ if(r&&r.ok){ state.hasPin=false; updPinRow(); $('#set-pin-pass').value=''; toast('اتقفل'); } else toast((r&&r.error)||'فشل'); }); };
+  /* v22: التخزين والبيانات */
+  $('#set-stor-btn').onclick=()=>{ const l=$('#set-stor-list'); l.innerHTML='<div class="hint">بيتحسب…</div>';
+    state.socket.emit('storage:usage',r=>{
+      if(!r||!r.ok){ l.innerHTML='<div class="hint">'+esc((r&&r.error)||'فشل الحساب')+'</div>'; return; }
+      $('#set-stor-sum').textContent='إجمالي المرفقات: '+fmtSize(r.total||0);
+      l.innerHTML=''; if(!r.chats||!r.chats.length){ l.innerHTML='<div class="hint">مفيش مرفقات</div>'; return; }
+      const head=document.createElement('button'); head.className='alt'; head.textContent='🧹 مسح المرفقات الأقدم من 30 يوم (كل المحادثات)';
+      head.onclick=()=>{ if(!confirm('تمسح كل المرفقات الأقدم من 30 يوم؟ مش هتترجع.')) return;
+        state.socket.emit('storage:clear',{olderThan:30*864e5},x=>{ toast(x&&x.ok?('اتمسح '+fmtSize(x.freed||0)):((x&&x.error)||'فشل')); $('#set-stor-btn').click(); }); };
+      l.appendChild(head);
+      r.chats.forEach(c=>{ const row=document.createElement('div'); row.className='mini-row';
+        const name=c.key==='status:mine'?'حالاتي ومرفقات المجموعات':(isG(c.key)?((groupOf(c.key)||{}).name||c.key):c.key);
+        row.innerHTML='<span>'+esc(name)+' · '+fmtSize(c.bytes)+' ('+c.count+')</span>';
+        const b=document.createElement('button'); b.className='alt'; b.textContent='مسح';
+        b.onclick=()=>{ if(!confirm('تمسح مرفقات «'+name+'» من السيرفر؟ المسح بيأثر على الطرفين ومش بيرجع.')) return;
+          state.socket.emit('storage:clear',{peer:c.key},x=>{ toast(x&&x.ok?('اتمسح '+fmtSize(x.freed||0)):((x&&x.error)||'فشل')); $('#set-stor-btn').click(); }); };
+        row.appendChild(b); l.appendChild(row); });
+    }); };
+  /* v23: عدّاد استهلاك النت + إشعارات التطبيق — بيشتغلوا بس جوه تطبيق الأندرويد (الجسر النيتف) */
+  const NATIVE=()=>{ try{ return window.WaselNative||null; }catch(e){ return null; } };
+  function netRow(){
+    const sum=$('#set-net-sum'), btn=$('#set-net-reset'); if(!sum) return;
+    const N=NATIVE();
+    if(!N||!N.netUsage){ sum.textContent='متاح في التطبيق فقط'; if(btn) btn.classList.add('hidden'); return; }
+    let d=null; try{ d=JSON.parse(N.netUsage()); }catch(e){ d=null; }
+    if(!d||!d.ok){ sum.textContent='الجهاز مش بيدي أرقام الاستهلاك'; if(btn) btn.classList.add('hidden'); return; }
+    if(btn) btn.classList.remove('hidden');
+    sum.textContent='اليوم: '+fmtSize(d.today||0)+' · الإجمالي: '+fmtSize(d.total||0);
+  }
+  if($('#set-net-reset')) $('#set-net-reset').onclick=()=>{
+    const N=NATIVE(); if(!N||!N.netReset){ toast('متاح في التطبيق فقط'); return; }
+    if(!confirm('تصفير عدّاد استهلاك النت؟')) return;
+    let ok=false; try{ ok=(N.netReset()==='1'); }catch(e){}
+    toast(ok?'العدّاد اتصفّر':'مش قادر أصفّر العدّاد'); netRow();
+  };
+  function notifRow(){
+    const hint=$('#set-native-notif-hint'), btn=$('#set-native-notif-btn'); if(!hint) return;
+    const N=NATIVE();
+    if(!N||!N.notifMaster){ hint.textContent='متاح في التطبيق فقط'; if(btn) btn.classList.add('hidden'); return; }
+    let on=true; try{ on=(N.notifMaster()==='1'); }catch(e){}
+    hint.textContent = on
+      ? 'شغالة: الرسايل والمكالمات بتوصلك وانت مش فاتح التطبيق. كل محادثة ليها قناة لوحدها في إعدادات الأندرويد.'
+      : 'مقفولة من جوه التطبيق. الرسايل بتيجي لما تفتحه بس.';
+    if(btn){ btn.classList.remove('hidden'); btn.textContent=on?'إيقاف':'تشغيل'; }
+  }
+  if($('#set-native-notif-btn')) $('#set-native-notif-btn').onclick=()=>{
+    const N=NATIVE(); if(!N||!N.setNotifMaster){ toast('متاح في التطبيق فقط'); return; }
+    let on=true; try{ on=(N.notifMaster()==='1'); }catch(e){}
+    try{ N.setNotifMaster(!on); }catch(e){}
+    toast(on?'إشعارات التطبيق اتقفلت':'إشعارات التطبيق اتفتحت');
+    setTimeout(notifRow,120);
+  };
+  /* أسماء المجموعات بتتبعت للتطبيق عشان قنوات الإشعارات تبقى باسمها */
+  let _cnT=0;
+  function pushChatNames(){
+    const N=NATIVE(); if(!N||!N.setChatNames) return;
+    const now=Date.now(); if(now-_cnT<15000) return; _cnT=now;
+    try{ const arr=(state.groups||[]).map(g=>[String(g.id), String(g.name||'')]); N.setChatNames(JSON.stringify(arr)); }catch(e){}
+  }
+  try{ setInterval(pushChatNames,20000); }catch(e){}
+  try{ setInterval(()=>{ const m=$('#settings-modal'); if(m && !m.classList.contains('hidden')) netRow(); },10000); }catch(e){}
+  const so=$('#settings-modal'); if(so) new MutationObserver(()=>{ if(!so.classList.contains('hidden')){ fillSettings(); netRow(); notifRow(); pushChatNames(); } }).observe(so,{attributes:true,attributeFilter:['class']});
 })();
 </script>
 <script>
@@ -3403,6 +3803,168 @@ document.head.appendChild(css);
   document.head.appendChild(st);
   window._v22c.showStk=show;
 })();
+})();
+</script>
+<script>
+/* v23: مفتاح التشفير — استرجاع واضح للرسايل القديمة، والرسايل المقفولة بتتقال بصراحة بدل ما تختفي */
+(function(){
+  const $=s=>document.querySelector(s);
+  function mkModal(html){
+    const m=document.createElement('div'); m.className='modal'; m.id='kr-modal';
+    m.innerHTML='<div class="box">'+html+'</div>';
+    document.body.appendChild(m); return m;
+  }
+  /* نافذة استرجاع المفتاح: بترجّع 'ok' (المفتاح رجع) أو 'fresh' (يبدأ بمفتاح جديد) أو 'later' (إلغاء) */
+  window.keyRestoreModal=function(username, backup, ctx){
+    return new Promise(resolve=>{
+      function ask(){
+        const m=mkModal(
+          '<h3>🔑 استرجاع مفتاح رسايلك</h3>'
+          +'<p>الرسايل القديمة متشفّرة بمفتاح اتولّد على الجهاز القديم، والسيرفر مش عنده المفتاح ده. عندك نسخة احتياطية منه — اكتب كلمة سر الاسترجاع اللي اخترتها وقت ما عملت النسخة.</p>'
+          +'<input type="password" id="kr-pw" placeholder="كلمة سر الاسترجاع" autocomplete="off" style="width:100%;margin-bottom:8px;direction:ltr;text-align:left">'
+          +'<p id="kr-err" style="color:#ff7b7b;min-height:18px"></p>'
+          +'<button id="kr-ok">استرجاع</button> <button id="kr-nopw" style="background:var(--panel2);color:var(--text)">معنديش الكلمة</button>'
+          +(ctx==='settings'?' <button id="kr-x" style="background:var(--panel2);color:var(--text)">إلغاء</button>':''));
+        const err=t=>{ m.querySelector('#kr-err').textContent=t; };
+        m.querySelector('#kr-nopw').onclick=()=>{ m.remove(); confirmFresh(); };
+        const x=m.querySelector('#kr-x'); if(x) x.onclick=()=>{ m.remove(); resolve('later'); };
+        m.querySelector('#kr-ok').onclick=async()=>{
+          const pw=m.querySelector('#kr-pw').value;
+          if(!pw) return err('اكتب كلمة سر الاسترجاع');
+          const b=m.querySelector('#kr-ok'); b.disabled=true; err('بنفك التشفير…');
+          try{
+            const o=await openBackup(backup, pw);
+            await installKeys(username, o);
+            m.remove(); resolve('ok');
+          }catch(e){ b.disabled=false; err('الكلمة غلط — جرّب تاني'); }
+        };
+        setTimeout(()=>{ const i=m.querySelector('#kr-pw'); if(i){ try{ i.focus(); }catch(e){} } },80);
+      }
+      function confirmFresh(){
+        const m=mkModal(
+          '<h3>⚠️ من غير المفتاح الرسايل القديمة مش هتفتح</h3>'
+          +'<p>التشفير من الطرف للطرف: مفتاح رسايلك مش موجود عند السيرفر ولا عندنا، والنسخة اللي على السيرفر متقفولة بكلمة السر دي. لو كملت من غيرها، حسابك هيكمل بمفتاح جديد والرسايل القديمة هتفضل مقفولة على الجهاز ده.</p>'
+          +'<button id="kr-fresh" style="background:var(--danger);color:#fff">أعرف — ابدأ من غيرها</button> <button id="kr-back" style="background:var(--panel2);color:var(--text)">رجوع</button>');
+        m.querySelector('#kr-back').onclick=()=>{ m.remove(); ask(); };
+        m.querySelector('#kr-fresh').onclick=()=>{ m.remove(); resolve('fresh'); };
+      }
+      ask();
+    });
+  };
+  window.openKeyRestore=async function(){
+    const s=state.socket; if(!s) return toast('مش متصل بالسيرفر');
+    const r=await emitP(s,'backup:get');
+    const bk=(r&&r.backup)||null;
+    if(!bk){ toast('مفيش نسخة احتياطية لمفتاحك على السيرفر — من غيرها الرسايل القديمة مش هتفتح'); return; }
+    const res=await keyRestoreModal(state.me, bk, 'settings');
+    if(res==='ok'){ toast('المفتاح رجع — بنعيد تحميل رسايلك'); setTimeout(()=>location.reload(),900); return; }
+    if(res==='fresh'){
+      if(!state.keyPair){ await ensureKeys(state.me); s.emit('pubkey', state.keyPair.publicKeyJwk); }
+      state.keyLocked=false; try{ refreshSidebar(); }catch(e){}
+      toast('ماشي — الرسايل القديمة هتفضل مقفولة');
+    }
+  };
+  /* شريط فوق قائمة المحادثات: بيقول بصراحة إن فيه رسايل مقفولة، ومنه للاسترجاع */
+  window.paintKeyBanner=function(ol){
+    if(!ol) return;
+    const n=(state.lockedIds&&state.lockedIds.size)||0;
+    if(!n) return;
+    const b=document.createElement('div'); b.className='keylock-bar';
+    const lbl = n===1 ? 'رسالة قديمة واحدة مقفولة' : (n===2 ? 'رسالتين قديمين مقفولين' : (n<=10 ? n+' رسايل قديمة مقفولة' : n+' رسالة قديمة مقفولة'));
+    b.innerHTML='<span>🔒 فيه '+lbl+' على الجهاز ده</span><button type="button">استرجاع المفتاح</button>';
+    b.querySelector('button').onclick=ev=>{ ev.stopPropagation(); try{ openKeyRestore(); }catch(e){} };
+    ol.appendChild(b);
+  };
+  const st=document.createElement('style');
+  st.textContent='.keylock-bar{display:flex;flex-direction:column;gap:7px;background:rgba(255,123,123,.12);border:1px solid rgba(255,123,123,.35);color:var(--text);border-radius:12px;padding:10px 12px;margin:6px 8px;font-size:13px}.keylock-bar span{line-height:1.55}.keylock-bar button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:8px 12px;font-size:13px;font-weight:bold;width:100%}';
+  document.head.appendChild(st);
+  function bindRestoreBtn(){ const b=$('#set-key-restore'); if(b) b.onclick=()=>{ $('#settings-modal').classList.add('hidden'); openKeyRestore(); }; }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',bindRestoreBtn); else bindRestoreBtn();
+})();
+</script>
+<script>
+/* v24: الاسترجاع التلقائي بكلمة سر الحساب — شغال دايمًا، اللف بيحصل في المتصفح، والسيرفر بيشيل blob مقفول بس.
+   + تنبيه لطيف لقوة كلمة السر (عرض بس، مش بيمنع أي حاجة) */
+(function(){
+  const $=s=>document.querySelector(s);
+  function mk(html){
+    const m=document.createElement('div'); m.className='modal'; m.id='aw-modal';
+    m.innerHTML='<div class="box">'+html+'</div>';
+    document.body.appendChild(m); return m;
+  }
+  /* بيسأل كلمة سر الحساب ويفك النسخة الملفوفة — للحالة النادرة اللي الكلمة مش في الذاكرة (جلسة محفوظة بلا مفتاح) */
+  window.askAccountPassword=function(wrap){
+    return new Promise(resolve=>{
+      const m=mk('<h3>🔑 كلمة سر حسابك</h3>'
+        +'<p>عندك نسخة من مفتاح رسايلك ملفوفة بكلمة سر حسابك. اكتبها عشان رسايلك القديمة ترجع.</p>'
+        +'<input type="password" id="aw-pw" placeholder="كلمة سر الحساب" autocomplete="current-password" style="width:100%;margin-bottom:8px;direction:ltr;text-align:left">'
+        +'<p id="aw-err" style="color:#ff7b7b;min-height:18px"></p>'
+        +'<button id="aw-ok">استرجاع</button> <button id="aw-skip" style="background:var(--panel2);color:var(--text)">بعدين</button>');
+      const err=t=>{ m.querySelector('#aw-err').textContent=t; };
+      m.querySelector('#aw-skip').onclick=()=>{ m.remove(); resolve(null); };
+      m.querySelector('#aw-ok').onclick=async()=>{
+        const pw=m.querySelector('#aw-pw').value; if(!pw) return err('اكتب كلمة السر');
+        const b=m.querySelector('#aw-ok'); b.disabled=true; err('بنفك…');
+        try{ const o=await openKeyWrap(wrap, pw); m.remove(); resolve(o); }
+        catch(e){ b.disabled=false; err('كلمة السر غلط — جرّب تاني'); }
+      };
+      setTimeout(()=>{ const i=m.querySelector('#aw-pw'); if(i){ try{ i.focus(); }catch(e){} } },80);
+    });
+  };
+  /* إصلاح يدوي نادر: بيلف المفتاح بكلمة سر الحساب ويرفعه (بيتأكد من الكلمة على السيرفر الأول) */
+  window.enableAutoRestore=async function(){
+    const s=state.socket; if(!s) return toast('مش متصل بالسيرفر');
+    if(!state.keyPair) return toast('التشفير مش جاهز');
+    const m=mk('<h3>🔁 تحديث نسخة المفتاح</h3>'
+      +'<p>اكتب كلمة سر حسابك، وهنلف بيها مفتاح رسايلك ونحفظه على السيرفر ملفوف. بعد كده أي جهاز تسجل دخول عليه بيرجّع رسايلك تلقائي.</p>'
+      +'<input type="password" id="aw-pw" placeholder="كلمة سر الحساب" autocomplete="current-password" style="width:100%;margin-bottom:8px;direction:ltr;text-align:left">'
+      +'<p id="aw-err" style="color:#ff7b7b;min-height:18px"></p>'
+      +'<button id="aw-ok">تحديث</button> <button id="aw-x" style="background:var(--panel2);color:var(--text)">إلغاء</button>');
+    const err=t=>{ m.querySelector('#aw-err').textContent=t; };
+    m.querySelector('#aw-x').onclick=()=>m.remove();
+    m.querySelector('#aw-ok').onclick=async()=>{
+      const pw=m.querySelector('#aw-pw').value; if(!pw) return err('اكتب كلمة السر');
+      const b=m.querySelector('#aw-ok'); b.disabled=true; err('بنتأكد من كلمة السر…');
+      try{
+        const r=await emitP(s,'pass:check',pw);
+        if(!r || !r.ok){ b.disabled=false; return err((r&&r.error)||'كلمة السر غلط'); }
+        err('بنلف المفتاح…');
+        await uploadKeyWrap(pw, s);
+        m.remove(); toast('نسخة المفتاح اتحدثت ✅'); paintAutoRow();
+      }catch(e){ b.disabled=false; err('حصلت مشكلة، جرّب تاني'); }
+    };
+  };
+  function paintAutoRow(){
+    const hint=$('#set-auto-hint'), btn=$('#set-auto-btn'); if(!hint) return;
+    if(!state.keyPair){ hint.textContent='التشفير مش جاهز على الجهاز ده'; if(btn) btn.classList.add('hidden'); return; }
+    if(state.hasKeyWrap){
+      hint.textContent='مفعّل: أي جهاز تسجل دخول عليه بكلمة سر حسابك بيرجّع رسايلك تلقائي، من غير أي خطوة زيادة.';
+      if(btn) btn.classList.add('hidden');
+    } else {
+      hint.textContent='النسخة الملفوفة مش محفوظة على السيرفر — دوس تحديث عشان الاسترجاع التلقائي يشتغل.';
+      if(btn){ btn.classList.remove('hidden'); btn.textContent='تحديث'; }
+    }
+  }
+  window.paintAutoRow=paintAutoRow;
+  const ab=$('#set-auto-btn');
+  if(ab) ab.onclick=()=>{ const sm=$('#settings-modal'); if(sm) sm.classList.add('hidden'); enableAutoRestore(); };
+  /* تنبيه قوة كلمة السر — عرض بس */
+  function updAuthHint(){
+    const el=$('#auth-pw-hint'), inp=$('#auth-pass'); if(!el||!inp) return;
+    let reg=false; try{ reg=(authMode==='register'); }catch(e){}
+    const t = reg ? pwHintText(inp.value) : '';
+    el.textContent=t; el.style.display = t ? '' : 'none';
+  }
+  const ap=$('#auth-pass'); if(ap) ap.addEventListener('input', updAuthHint);
+  const asw=$('#auth-switch'); if(asw) asw.addEventListener('click',()=>setTimeout(updAuthHint,0));
+  function updSetHint(){
+    const el=$('#set-pw-hint'), inp=$('#set-new'); if(!el||!inp) return;
+    el.textContent = pwHintText(inp.value);
+  }
+  const sn=$('#set-new'); if(sn) sn.addEventListener('input', updSetHint);
+  const mo=$('#settings-modal');
+  if(mo) new MutationObserver(()=>{ paintAutoRow(); }).observe(mo,{attributes:true,attributeFilter:['class']});
+  paintAutoRow();
 })();
 </script>
 </body>
