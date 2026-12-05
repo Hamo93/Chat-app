@@ -211,6 +211,81 @@ function readBody(req) {
 }
 const gifHits = {};
 const pinTries = {};   // v22: حد محاولات كود التحقق بخطوتين
+
+/* ---- معاينة الروابط: السيرفر بيجيب الصفحة، والعاينة بتتشفر جوه الرسالة ---- */
+const netMod = require('net');
+const dnsP = require('dns').promises;
+const prevHits = {};
+function privIP(ip) {
+  if (netMod.isIPv4(ip)) {
+    const p = ip.split('.').map(Number);
+    if (p[0] === 10 || p[0] === 127 || p[0] === 0) return true;
+    if (p[0] === 169 && p[1] === 254) return true;
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
+    if (p[0] === 192 && p[1] === 168) return true;
+    if (p[0] >= 224) return true;
+    return false;
+  }
+  const q = String(ip).toLowerCase();
+  if (q === '::1' || q === '::') return true;
+  if (q.startsWith('fc') || q.startsWith('fd') || q.startsWith('fe80')) return true;
+  if (q.startsWith('::ffff:')) return privIP(q.slice(7));
+  return false;
+}
+async function safeUrl(u) {
+  let t; try { t = new URL(u); } catch (e) { return null; }
+  if (t.protocol !== 'https:' && t.protocol !== 'http:') return null;
+  if (t.username || t.password) return null;
+  if (process.env.PREVIEW_TEST === '1' && (t.hostname === '127.0.0.1' || t.hostname === 'localhost')) return t;
+  if (t.port && t.port !== '80' && t.port !== '443') return null;
+  let addrs; try { addrs = await dnsP.lookup(t.hostname, { all: true }); } catch (e) { return null; }
+  if (!addrs.length) return null;
+  for (const a of addrs) if (privIP(a.address)) return null;
+  return t;
+}
+function metaOf(html) {
+  const get = (re) => { const m = html.match(re); return m ? m[1] : ''; };
+  const dec = (x) => String(x || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ').trim();
+  const title = dec(get(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']*)["']/i) || get(/<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:title["']/i) || get(/<title[^>]*>([^<]*)<\/title>/i));
+  const desc = dec(get(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i) || get(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i));
+  const site = dec(get(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']*)["']/i));
+  const img = dec(get(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']*)["']/i) || get(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']*)["']/i));
+  return { title: title.slice(0, 160), desc: desc.slice(0, 240), site: site.slice(0, 60), img };
+}
+async function linkPreview(raw) {
+  let t = await safeUrl(raw); if (!t) return null;
+  for (let hop = 0; hop < 3; hop++) {
+    let r;
+    try { r = await fetch(t.href, { redirect: 'manual', signal: AbortSignal.timeout(7000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; WaselBot/1.0)', accept: 'text/html,application/xhtml+xml' } }); }
+    catch (e) { return null; }
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location'); if (!loc) return null;
+      try { t = await safeUrl(new URL(loc, t).href); } catch (e) { return null; }
+      if (!t) return null; continue;
+    }
+    if (!r.ok) return null;
+    const ct = String(r.headers.get('content-type') || '');
+    if (!/text\/html|application\/xhtml/i.test(ct)) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    const m = metaOf(buf.slice(0, 300000).toString('utf8'));
+    let image = '';
+    if (m.img) {
+      let iu = null; try { iu = await safeUrl(new URL(m.img, t).href); } catch (e) { iu = null; }
+      if (iu) {
+        try {
+          const ir = await fetch(iu.href, { redirect: 'follow', signal: AbortSignal.timeout(6000) });
+          const ict = String(ir.headers.get('content-type') || '');
+          if (ir.ok && /^image\//i.test(ict)) {
+            const ib = Buffer.from(await ir.arrayBuffer());
+            if (ib.length <= 90000) image = 'data:' + ict.split(';')[0] + ';base64,' + ib.toString('base64');
+          }
+        } catch (e) {}
+      }
+    }
+    return { url: t.href, site: m.site || t.hostname, title: m.title, desc: m.desc, image };
+  }
+  return null;
+}
 const GIF_HOSTS = /^(media[0-9]*\.giphy\.com|i\.giphy\.com|media[0-9]*\.tenor\.com|c\.tenor\.com)$/;
 const server = http.createServer(async (req, res) => {
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
@@ -310,6 +385,19 @@ const server = http.createServer(async (req, res) => {
     }
   }
   // ---------- v20: GIF (بحث عن طريق Giphy أو Tenor لو فيه مفتاح، والتحميل عن طريق السيرفر) ----------
+  if (req.method === 'POST' && req.url === '/api/preview') {
+    const pu = authUser(req.headers['x-token']);
+    if (!pu) return json(401, { error: 'جلسة غير صالحة' });
+    const now0 = Date.now(); prevHits[pu.id] = (prevHits[pu.id] || []).filter(t => now0 - t < 60000);
+    if (prevHits[pu.id].length >= 30) return json(429, { error: 'طلبات كتير. استنى شوية' });
+    prevHits[pu.id].push(now0);
+    const pb = await readBody(req).catch(() => ({}));
+    const u0 = pb && pb.url;
+    if (typeof u0 !== 'string' || u0.length > 800) return json(400, { error: 'رابط غلط' });
+    const out = await linkPreview(u0);
+    if (!out) return json(200, { ok: false });
+    return json(200, Object.assign({ ok: true }, out));
+  }
   if (req.method === 'GET' && req.url.startsWith('/api/gif/')) {
     const gu = authUser(req.headers['x-token']);
     if (!gu) return json(401, { error: 'جلسة غير صالحة' });
@@ -510,8 +598,34 @@ function isMutedSrv(u, key) {
   return false;
 }
 const ICON_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#7c3aed\"/><stop offset=\"1\" stop-color=\"#e232a0\"/></linearGradient></defs><rect width=\"512\" height=\"512\" rx=\"112\" fill=\"url(#g)\"/><polygon points=\"78,236 442,76 318,436 250,306\" fill=\"#fff\"/><polygon points=\"250,306 442,76 290,330 318,436\" fill=\"#ecdeff\"/><polygon points=\"250,306 318,436 290,330\" fill=\"#c4a4fa\"/></svg>";
+// ---- FCM (Android native app). Active only when env FCM_SERVICE_ACCOUNT holds the service-account JSON ----
+let fcmSA = null; try { if (process.env.FCM_SERVICE_ACCOUNT) fcmSA = JSON.parse(process.env.FCM_SERVICE_ACCOUNT); } catch (e) { console.error('FCM_SERVICE_ACCOUNT غير صالح'); }
+let fcmTok = null, fcmTokExp = 0;
+const b64u = b => Buffer.from(b).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+async function fcmAccessToken() {
+  if (fcmTok && Date.now() < fcmTokExp - 60000) return fcmTok;
+  const now = Math.floor(Date.now() / 1000), tokUrl = process.env.FCM_TOKEN_URL || fcmSA.token_uri || 'https://oauth2.googleapis.com/token';
+  const head = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64u(JSON.stringify({ iss: fcmSA.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: tokUrl, iat: now, exp: now + 3600 }));
+  const sig = crypto.createSign('RSA-SHA256').update(head + '.' + claim).sign(fcmSA.private_key);
+  const r = await fetch(tokUrl, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + head + '.' + claim + '.' + b64u(sig) });
+  const j = await r.json(); if (!j.access_token) throw new Error('fcm token ' + r.status);
+  fcmTok = j.access_token; fcmTokExp = Date.now() + (j.expires_in || 3600) * 1000; return fcmTok;
+}
+async function sendFcm(toName, fromName, kind) {
+  if (!fcmSA) return;
+  const toks = (db.fcm && db.fcm[toName]) || []; if (!toks.length) return;
+  let at; try { at = await fcmAccessToken(); } catch (e) { return console.error('FCM auth:', e.message); }
+  const base = process.env.FCM_API_URL || ('https://fcm.googleapis.com/v1/projects/' + fcmSA.project_id + '/messages:send');
+  for (const t of toks.slice()) {
+    try {
+      const r = await fetch(base, { method: 'POST', headers: { authorization: 'Bearer ' + at, 'content-type': 'application/json' },
+        body: JSON.stringify({ message: { token: t, data: { kind: kind || 'msg', from: String(fromName || '') }, android: { priority: 'HIGH', ttl: kind === 'call' ? '30s' : '86400s' } } }) });
+      if (r.status === 404 || r.status === 400) { db.fcm[toName] = (db.fcm[toName] || []).filter(x => x !== t); saveDB(); }
+    } catch (e) { console.error('FCM send:', e.message); }
+  }
+}
 function sendPush(toName, fromName, kind, muteKey) {
-  if (!webpush) return;
   { const tu0 = db.users.find(x => x.username === toName); const nf = tu0 && tu0.prefs && tu0.prefs.notif;
     if (nf && kind !== 'test') {
           if (nf.all === false) return;
@@ -519,6 +633,8 @@ function sendPush(toName, fromName, kind, muteKey) {
       if (kind === 'msg' && String(muteKey || '').indexOf('g:') === 0 && nf.groups === false) return;
     } }
   if (kind === 'msg' && muteKey) { const tu = db.users.find(x => x.username === toName); if (isMutedSrv(tu, muteKey)) return; }
+  sendFcm(toName, fromName, kind).catch(() => {});
+  if (!webpush) return;
   const subs = (db.push && db.push[toName]) || [];
   if (!subs.length) return;
   // الرسايل مشفرة، فالإشعار مبيحتويش النص: اسم المرسل بس
@@ -606,7 +722,12 @@ const gAdmins = (g) => {
 };
 const pubGroup = (g, viewer) => {
   const k = g.nameKeys && g.nameKeys[viewer];
-  return { id: g.id, nameEnc: k ? { ciphertext: k.ciphertext, iv: k.iv, by: k.by || g.by } : null, members: g.members.slice(), admins: gAdmins(g), by: g.by, ts: g.ts };
+  const dk = g.descKeys && g.descKeys[viewer];
+  return { id: g.id, nameEnc: k ? { ciphertext: k.ciphertext, iv: k.iv, by: k.by || g.by } : null,
+    descEnc: dk ? { ciphertext: dk.ciphertext, iv: dk.iv, by: dk.by || g.by } : null,
+    members: g.members.slice(), admins: gAdmins(g), by: g.by, ts: g.ts,
+    avatar: g.avatar || null, onlyAdmins: !!g.onlyAdmins, invite: g.invite || null,
+    noKey: g.members.filter(n => !(g.nameKeys && g.nameKeys[n])) };
 };
 const cleanKeys = (keys, g) => {
   const o = {};
@@ -756,6 +877,11 @@ io.on('connection', (socket) => {
       servers.push({ urls: turn, username: process.env.TURN_USERNAME, credential: process.env.TURN_CREDENTIAL });
     cb && cb({ iceServers: servers, turn: turn.length > 0 });
   });
+  socket.on('fcm:reg', (tok) => {
+    if (!me || typeof tok !== 'string' || tok.length > 400) return;
+    db.fcm = db.fcm || {}; const l = (db.fcm[me.username] || []).filter(x => x !== tok); l.push(tok); db.fcm[me.username] = l.slice(-5); saveDB();
+  });
+  socket.on('fcm:unreg', (tok) => { if (!me || !db.fcm) return; db.fcm[me.username] = (db.fcm[me.username] || []).filter(x => x !== tok); saveDB(); });
   socket.on('push:sub', (sub, cb) => {
     if (!needAuth(cb)) return;
     if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || sub.endpoint.length > 1000) return cb && cb({ error: 'اشتراك غير صالح' });
@@ -1059,14 +1185,18 @@ io.on('connection', (socket) => {
     if (!needAuth(cb)) return;
     const m = db.messages.find(x => x.id === (data && data.id));
     if (!m) return cb && cb({ error: 'الرسالة مش موجودة' });
-    if (m.from !== me.username) return cb && cb({ error: 'تقدر تحذف رسايلك بس' });
-    m.deleted = true; delete m.ciphertext; delete m.iv; delete m.keys; delete m.sdp;
+    let byAdmin = false;
+    if (m.from !== me.username) {
+      if (m.gid) { const gg = db.groups.find(x => x.id === m.gid); if (gg && gg.members.indexOf(me.username) >= 0 && gAdmins(gg).indexOf(me.username) >= 0) byAdmin = true; }
+      if (!byAdmin) return cb && cb({ error: 'تقدر تحذف رسايلك بس' });
+    }
+    m.deleted = true; if (byAdmin) m.delBy = me.username; delete m.ciphertext; delete m.iv; delete m.keys; delete m.sdp;
     saveDB();
     if (m.gid) {
       const g = db.groups.find(x => x.id === m.gid);
-      if (g) emitMembers(g, 'msg:del', { id: m.id, gid: m.gid });
+      if (g) emitMembers(g, 'msg:del', { id: m.id, gid: m.gid, delBy: m.delBy || null });
     } else {
-      for (const n of [m.from, m.to]) { const r = roomOf(n); if (r) io.to(r).emit('msg:del', { id: m.id }); }
+      for (const n of [m.from, m.to]) { const r = roomOf(n); if (r) io.to(r).emit('msg:del', { id: m.id, delBy: m.delBy || null }); }
     }
     cb && cb({ ok: true });
   });
@@ -1168,10 +1298,59 @@ io.on('connection', (socket) => {
     emitGroup(g, 'group:update');
     cb && cb({ ok: true, group: pubGroup(g, me.username) });
   });
+  socket.on('group:set', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = adminOf(d && d.gid, cb); if (!g) return;
+    if (typeof (d && d.onlyAdmins) === 'boolean') g.onlyAdmins = d.onlyAdmins;
+    if (d && d.descKeys) {
+      const dk = d.descKeys;
+      for (const n of g.members) if (!okBlob(dk[n])) return cb && cb({ error: 'التشفير مش جاهز لـ ' + n });
+      g.descKeys = {};
+      for (const n of g.members) g.descKeys[n] = { ciphertext: dk[n].ciphertext, iv: dk[n].iv, by: me.username };
+    }
+    if (d && d.avatar === null) delete g.avatar;
+    else if (d && d.avatar && typeof d.avatar.fid === 'string' && d.avatar.fid.length < 80 && typeof d.avatar.k === 'string' && d.avatar.k.length < 120 && typeof d.avatar.iv === 'string' && d.avatar.iv.length < 40) g.avatar = { fid: d.avatar.fid, k: d.avatar.k, iv: d.avatar.iv, mime: String(d.avatar.mime || 'image/jpeg').slice(0, 60) };
+    saveDB();
+    emitGroup(g, 'group:update');
+    cb && cb({ ok: true, group: pubGroup(g, me.username) });
+  });
+  socket.on('group:fixkeys', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = adminOf(d && d.gid, cb); if (!g) return;
+    let changed = false;
+    const nk = (d && d.nameKeys) || {};
+    g.nameKeys = g.nameKeys || {};
+    for (const n of g.members) if (!g.nameKeys[n] && okBlob(nk[n])) { g.nameKeys[n] = { ciphertext: nk[n].ciphertext, iv: nk[n].iv, by: me.username }; changed = true; }
+    if (g.descKeys) { const dk = (d && d.descKeys) || {}; for (const n of g.members) if (!g.descKeys[n] && okBlob(dk[n])) { g.descKeys[n] = { ciphertext: dk[n].ciphertext, iv: dk[n].iv, by: me.username }; changed = true; } }
+    if (changed) { saveDB(); emitGroup(g, 'group:update'); }
+    cb && cb({ ok: true });
+  });
+  socket.on('group:invite', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = db.groups.find(x => x.id === (d && d.gid));
+    if (!g || g.members.indexOf(me.username) < 0) return cb && cb({ error: 'الجروب مش موجود' });
+    if (d && d.reset) {
+      if (gAdmins(g).indexOf(me.username) < 0) return cb && cb({ error: 'الأدمن بس يقدر يعمل كده' });
+      g.invite = id() + id(); saveDB(); emitGroup(g, 'group:update');
+    } else if (!g.invite) { g.invite = id() + id(); saveDB(); }
+    cb && cb({ ok: true, token: g.invite });
+  });
+  socket.on('group:join', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const g = db.groups.find(x => x.invite && x.invite === (d && d.token));
+    if (!g) return cb && cb({ error: 'الرابط مش شغال أو اتلغى' });
+    if (g.members.indexOf(me.username) >= 0) return cb && cb({ ok: true, group: pubGroup(g, me.username) });
+    if (g.members.length >= 30) return cb && cb({ error: 'المجموعة وصلت للحد الأقصى (30 عضو)' });
+    g.members.push(me.username); g.joined = g.joined || {}; g.joined[me.username] = Date.now();
+    saveDB();
+    for (const n of g.members) { const r = roomOf(n); if (r) io.to(r).emit(n === me.username ? 'group:new' : 'group:update', pubGroup(g, n)); }
+    cb && cb({ ok: true, group: pubGroup(g, me.username) });
+  });
   socket.on('gmsg', (data, cb) => {
     if (!needAuth(cb)) return;
     const g = db.groups.find(x => x.id === (data && data.gid));
     if (!g || g.members.indexOf(me.username) < 0) return cb && cb({ error: 'الجروب مش موجود' });
+    if (g.onlyAdmins && gAdmins(g).indexOf(me.username) < 0) return cb && cb({ error: 'الأدمن بس يقدر يبعت في المجموعة دي' });
     const keys = cleanKeys(data && data.keys, g);
     if (!Object.keys(keys).length) return cb && cb({ error: 'رسالة غير صالحة' });
     const m = { id: id(), gid: g.id, from: me.username, keys, ts: Date.now(), deleted: false };
@@ -1196,7 +1375,7 @@ io.on('connection', (socket) => {
     // العضو الجديد مبيشوفش الرسايل القديمة (ما اتشفرتلوش)
     cb(db.messages.filter(m => m.gid === gid && ((m.keys && m.keys[me.username]) || (m.deleted && m.ts >= jt))).map(m => {
       const k = m.keys && m.keys[me.username];
-      return { id: m.id, gid: m.gid, from: m.from, ts: m.ts, exp: m.exp || null, deleted: !!m.deleted, edited: !!m.edited, reactions: viewRx(m, me.username),
+      return { id: m.id, gid: m.gid, from: m.from, ts: m.ts, exp: m.exp || null, deleted: !!m.deleted, delBy: m.delBy || null, edited: !!m.edited, reactions: viewRx(m, me.username),
                ciphertext: k ? k.ciphertext : null, iv: k ? k.iv : null };
     }));
   });
