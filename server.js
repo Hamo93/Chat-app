@@ -5,6 +5,19 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
+// v21: توكن LiveKit (HS256 JWT) — بيتولد على السيرفر بمفتاح الـAPI، والتطبيق بيستخدمه للاتصال بالـSFU
+function lkB64u(x) { return Buffer.from(x).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function livekitToken(key, secret, identity, room, name) {
+  const now = Math.floor(Date.now() / 1000);
+  const head = lkB64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = lkB64u(JSON.stringify({
+    iss: key, sub: identity, name: name || identity, nbf: now - 5, exp: now + 3600,
+    video: { room: room, roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true }
+  }));
+  const sig = crypto.createHmac('sha256', secret).update(head + '.' + body).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return head + '.' + body + '.' + sig;
+}
+
 
 // ---------- الإشعارات (Web Push) ----------
 // مفاتيح VAPID بتتولد أوتوماتيك أول مرة وتتخزن في قاعدة البيانات (مش لازم تعمل حاجة).
@@ -370,6 +383,25 @@ const server = http.createServer(async (req, res) => {
       return json(500, { error: 'الرفع فشل، جرب تاني' });
     }
   }
+  if (req.method === 'GET' && req.url.startsWith('/api/gif?')) {
+    const u = authUser(req.headers['x-token']);
+    if (!u) return json(401, { error: 'جلسة غير صالحة' });
+    const gkey = process.env.GIPHY_API_KEY;
+    if (!gkey) return json(200, { enabled: false, results: [] });
+    const q = (new URL(req.url, 'http://x').searchParams.get('q') || '').slice(0, 60).trim();
+    const gb = process.env.GIPHY_API_BASE || 'https://api.giphy.com';
+    const gu = q ? gb + '/v1/gifs/search?api_key=' + encodeURIComponent(gkey) + '&q=' + encodeURIComponent(q) + '&limit=24&rating=pg-13' : gb + '/v1/gifs/trending?api_key=' + encodeURIComponent(gkey) + '&limit=24&rating=pg-13';
+    try {
+      const gr = await fetch(gu); const gj = await gr.json();
+      const results = (gj.data || []).map(d => { const im = d.images || {}; const f = im.fixed_width || {}; const sm = im.fixed_width_small || f; return { id: d.id, prev: sm.url, url: f.url, w: +f.width || 200, h: +f.height || 200 }; }).filter(x => x.url && x.prev);
+      return json(200, { enabled: true, results });
+    } catch (e) { return json(200, { enabled: true, results: [] }); }
+  }
+  if (req.method === 'GET' && req.url.startsWith('/api/stickers/packs')) {
+    const u = authUser(req.headers['x-token']);
+    if (!u) return json(401, { error: 'جلسة غير صالحة' });
+    return json(200, { ver: STICKER_VER, packs: STICKER_PACKS });
+  }
   if (req.method === 'GET' && req.url.startsWith('/api/file/')) {
     const u = authUser(req.headers['x-token']);
     if (!u) return json(401, { error: 'جلسة غير صالحة' });
@@ -732,9 +764,32 @@ const pubGroup = (g, viewer) => {
 const cleanKeys = (keys, g) => {
   const o = {};
   if (!keys || typeof keys !== 'object') return o;
-  for (const n of g.members) { const k = keys[n]; if (k && typeof k.ciphertext === 'string' && typeof k.iv === 'string' && k.iv.length < 40) o[n] = { ciphertext: k.ciphertext, iv: k.iv }; }
+  for (const n of g.members) {
+    const k = keys[n]; if (!k || typeof k.ciphertext !== 'string' || typeof k.iv !== 'string' || k.iv.length >= 40) continue;
+    const e = { ciphertext: k.ciphertext, iv: k.iv };
+    if (k.dev && typeof k.dev === 'object') {           // v23: ظرف لكل جهاز من أجهزة العضو
+      const dv = {}; let c = 0;
+      for (const did of Object.keys(k.dev)) {
+        if (c >= 20) break;
+        const x = k.dev[did];
+        if (!x || typeof x.ciphertext !== 'string' || typeof x.iv !== 'string') continue;
+        dv[String(did).slice(0, 40)] = { ciphertext: x.ciphertext, iv: x.iv }; c++;
+      }
+      if (c) e.dev = dv;
+    }
+    o[n] = e;
+  }
   return o;
 };
+// v23: كل مستلم بياخد ظروف أجهزته هو بس، مش قائمة أجهزة الطرف التاني
+function pickDevKeys(m, u) {
+  if (!m || !m.devKeys) return m;
+  const out = {};
+  for (const k of Object.keys((u && u.devices) || {})) if (m.devKeys[k]) out[k] = m.devKeys[k];
+  const c = Object.assign({}, m);
+  if (Object.keys(out).length) c.devKeys = out; else delete c.devKeys;
+  return c;
+}
 function emitGroup(g, ev) { for (const n of g.members) { const r = roomOf(n); if (r) io.to(r).emit(ev, pubGroup(g, n)); } }
 // ردود الفعل مشفرة: كل متفاعل بيشفر لكل عضو لوحده، والسيرفر بيوزع النسخة الخاصة بكل واحد
 function viewRx(m, viewer) {
@@ -770,8 +825,30 @@ function sweepExpired() {
 setInterval(sweepExpired, +process.env.SWEEP_MS || 30000);
 
 // ---------- المكالمات الجماعية (إشارات بس؛ الصوت والفيديو بين الأعضاء مباشرة، حد أقصى 4) ----------
+const links = new Map();   // pid -> { pid, uid, exp, blob } (ربط جهاز جديد)
 const gcalls = new Map();   // id -> { id, gid, type, parts: [username], ts }
-const GCALL_MAX = 4;
+const GCALL_MAX = 8;
+// ---------- متجر الملصقات: كتالوج بيتنزّل على الجهاز، والملصقات نفسها بتترسم محليًا ----------
+const STICKER_VER = 1;
+const STICKER_PACKS = [
+  { id: 'wasel-classic', name: 'كلاسيك واصل', nameEn: 'Wasel classic', author: 'Wasel', stickers: [
+    { t: 'تمام', e: 0, c1: 0xFF7C3AED, c2: 0xFFDB2777 }, { t: 'ماشي', e: 0, c1: 0xFF0EA5E9, c2: 0xFF6366F1 },
+    { t: 'حبيبي', e: 0, c1: 0xFF10B981, c2: 0xFF0EA5E9 }, { t: 'شكراً', e: 0, c1: 0xFFF59E0B, c2: 0xFFEF4444 },
+    { t: 'صباح الفل', e: 0, c1: 0xFFEC4899, c2: 0xFFF97316 }, { t: 'مساء الخير', e: 0, c1: 0xFF6366F1, c2: 0xFF7C3AED },
+    { t: 'إيه ده!', e: 0, c1: 0xFF14B8A6, c2: 0xFF22C55E }, { t: 'ألف مبروك', e: 0, c1: 0xFFDB2777, c2: 0xFF7C3AED } ] },
+  { id: 'faces-2', name: 'وشوش تانية', nameEn: 'More faces', author: 'Wasel', stickers: [
+    { t: '😇', e: 1 }, { t: '🥳', e: 1 }, { t: '🤓', e: 1 }, { t: '😴', e: 1 }, { t: '🤒', e: 1 }, { t: '🫡', e: 1 },
+    { t: '🤝', e: 1 }, { t: '🙈', e: 1 }, { t: '🫠', e: 1 }, { t: '🥹', e: 1 }, { t: '😮‍💨', e: 1 }, { t: '🤌', e: 1 } ] },
+  { id: 'reactions-2', name: 'تفاعل زيادة', nameEn: 'More reactions', author: 'Wasel', stickers: [
+    { t: '🔥🔥', e: 1 }, { t: '💯', e: 1 }, { t: '👏👏', e: 1 }, { t: '🙏', e: 1 }, { t: '💪', e: 1 }, { t: '🎉', e: 1 },
+    { t: '❤️‍🔥', e: 1 }, { t: '👑', e: 1 }, { t: '🌟', e: 1 }, { t: '🍀', e: 1 }, { t: '☕', e: 1 }, { t: '🍽️', e: 1 } ] },
+  { id: 'masry-2', name: 'مصري زيادة', nameEn: 'More Egyptian', author: 'Wasel', stickers: [
+    { t: 'يا جدع', e: 0, c1: 0xFFF97316, c2: 0xFFDB2777 }, { t: 'كله تمام', e: 0, c1: 0xFF22C55E, c2: 0xFF14B8A6 },
+    { t: 'معلش بقى', e: 0, c1: 0xFF6366F1, c2: 0xFF0EA5E9 }, { t: 'ولا يهمك', e: 0, c1: 0xFF7C3AED, c2: 0xFFEC4899 },
+    { t: 'الله ينور', e: 0, c1: 0xFFF59E0B, c2: 0xFF10B981 }, { t: 'أنا مش فاهم', e: 0, c1: 0xFFEF4444, c2: 0xFF7C3AED },
+    { t: 'استنى شوية', e: 0, c1: 0xFF0EA5E9, c2: 0xFF22C55E }, { t: 'خد بالك', e: 0, c1: 0xFFDB2777, c2: 0xFFF59E0B } ] }
+];
+
 io.on('connection', (socket) => {
   let me = null;
 
@@ -785,7 +862,7 @@ io.on('connection', (socket) => {
     let changed = false;
     for (const m of db.messages) {
       if (m.to === u.username && !m.delivered) {
-        m.delivered = true; changed = true;
+        m.delivered = true; if (!m.deliveredAt) m.deliveredAt = Date.now(); changed = true;
         io.to('user:' + (db.users.find(x => x.username === m.from) || {}).id).emit('delivered', { ids: [m.id], by: m.to });
       }
     }
@@ -793,7 +870,7 @@ io.on('connection', (socket) => {
     if (!u.num) { u.num = newNum(); saveDB(); }
     cb && cb({ ok: true, username: u.username, num: u.num, hasRecovery: !!u.recHash, blocked: (u.blocked || []).slice(),
       profile: { enc: (u.profKeys && u.profKeys[u.username]) || null, sentTo: Object.keys(u.profKeys || {}), lsPrivacy: u.lsPrivacy || 'all' },
-      priv: u.priv || {}, prefs: u.prefs || { pins: [], mutes: [] }, hasPin: !!u.pinHash });
+      priv: u.priv || {}, prefs: u.prefs || { pins: [], mutes: [] }, hasPin: !!u.pinHash, devices: Object.keys(u.devices || {}) });
     for (const c of db.calls) {
       if (c.to === u.username && c.status === 'ringing' && c.sdp && Date.now() - c.ts < 40000)
         socket.emit('call:incoming', { id: c.id, from: c.from, type: c.type, sdp: c.sdp, ice: (c.ice || []).slice() });
@@ -810,7 +887,7 @@ io.on('connection', (socket) => {
     if (!needAuth(cb)) return;
     const items = Object.keys(db.sessions).filter(t => db.sessions[t] === me.id).map(t => {
       const m = (db.sessMeta || {})[t] || {};
-      return { id: sessId(t), device: m.ua ? devName(m.ua) : 'جهاز قديم', at: m.at || null, last: m.last || null, current: t === socket.data.token };
+      return { id: sessId(t), device: m.dev || (m.ua ? devName(m.ua) : 'جهاز قديم'), dev: m.dev || '', at: m.at || null, last: m.last || null, current: t === socket.data.token };
     }).sort((a, b) => (b.last || 0) - (a.last || 0));
     cb && cb({ ok: true, items });
   });
@@ -827,6 +904,85 @@ io.on('connection', (socket) => {
     let n = 0;
     for (const t of Object.keys(db.sessions)) if (db.sessions[t] === me.id && t !== socket.data.token) { delete db.sessions[t]; if (db.sessMeta) delete db.sessMeta[t]; killToken(t); n++; }
     saveDB(); cb && cb({ ok: true, count: n });
+  });
+  // v21: توكن مكالمات جماعية عبر SFU (LiveKit) — بيتفعّل بس لما متغيرات البيئة تتظبط
+  socket.on('sfu:token', (d, cb) => {
+    if (!needAuth(cb)) return;
+    // طبقات SFU: الأولى LiveKit Cloud، والتانية سيرفر LiveKit خاص (زي Oracle Always Free) لو متظبط
+    const cfg = [
+      { u: process.env.LIVEKIT_URL, k: process.env.LIVEKIT_API_KEY, s: process.env.LIVEKIT_API_SECRET },
+      { u: process.env.LIVEKIT_URL_2, k: process.env.LIVEKIT_API_KEY_2, s: process.env.LIVEKIT_API_SECRET_2 }
+    ].map(x => ({ u: String(x.u || '').trim(), k: String(x.k || '').trim(), s: String(x.s || '').trim() })).filter(x => x.u && x.k && x.s);
+    if (!cfg.length) return cb && cb({ enabled: false, reason: 'SFU مش متظبط على السيرفر' });
+    const room = String((d && d.room) || '').replace(/[^A-Za-z0-9_:-]/g, '').slice(0, 64) || ('wasel-' + (me.num || me.username));
+    const name = String((d && d.name) || me.username).slice(0, 60);
+    const endpoints = cfg.map(x => ({ url: x.u, token: livekitToken(x.k, x.s, me.username, room, name) }));
+    cb && cb({ enabled: true, room: room, url: endpoints[0].url, token: endpoints[0].token, endpoints: endpoints });
+  });
+  // v21: اسم/معرّف الجهاز لكل جلسة (بيتعرض في الأجهزة المسجلة)
+  // v23: سجل الأجهزة لكل حساب (تشفير لكل جهاز) — كل جهاز ليه مفتاحه
+  socket.on('dev:register', (d, cb) => {
+    if (!needAuth(cb)) return;
+    d = d || {};
+    const id = String(d.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+    const jwk = d.jwk;
+    if (!id || !jwk || typeof jwk !== 'object') return cb && cb({ error: 'جهاز غير صالح' });
+    me.devices = me.devices || {};
+    const prev = me.devices[id];
+    const changed = !prev || JSON.stringify(prev.jwk) !== JSON.stringify(jwk);
+    me.devices[id] = { jwk: jwk, name: String(d.name || '').slice(0, 60),
+                       addedAt: prev ? prev.addedAt : Date.now(), lastSeen: Date.now() };
+    saveDB();
+    if (changed) socket.broadcast.emit('devkey:changed', { username: me.username, device: id });
+    cb && cb({ ok: true, devices: Object.keys(me.devices).length });
+  });
+  socket.on('dev:list', (username, cb) => {
+    if (!needAuth(cb)) return;
+    const u = db.users.find(x => x.username === username);
+    if (!u) return cb && cb({ devices: {}, publicKey: null });
+    const out = {};
+    for (const k of Object.keys(u.devices || {})) out[k] = { jwk: u.devices[k].jwk, name: u.devices[k].name || '' };
+    cb && cb({ devices: out, publicKey: u.publicKey || null });
+  });
+
+  socket.on('dev:set', (dev, cb) => {
+    if (!needAuth(cb)) return;
+    db.sessMeta = db.sessMeta || {};
+    const t = socket.data.token; const m = db.sessMeta[t] || (db.sessMeta[t] = {});
+    m.dev = String(dev || '').slice(0, 64); m.last = Date.now(); saveDB();
+    cb && cb({ ok: true });
+  });
+  // v21: استرجاع نسخة احتياطية — العميل بيعيد التشفير لكل مستلم، والسيرفر بيخزّن بس ويمنع التكرار
+  socket.on('restore:import', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const items = (d && Array.isArray(d.items)) ? d.items : [];
+    if (!items.length) return cb && cb({ error: 'مفيش رسايل' });
+    if (items.length > 400) return cb && cb({ error: 'الدفعة كبيرة، هاتها على دفعات' });
+    const have = new Set(db.messages.map(m => m.id));
+    let imported = 0, skipped = 0, bad = 0;
+    for (const it of items) {
+      if (!it || typeof it.id !== 'string' || !it.id || it.id.length > 64) { bad++; continue; }
+      if (have.has(it.id)) { skipped++; continue; }
+      const ts = Number(it.ts) || 0;
+      if (!ts || ts > Date.now() + 60000 || ts < 1262304000000) { bad++; continue; }
+      if (it.gid) {
+        const g = db.groups.find(x => x.id === it.gid);
+        if (!g || g.members.indexOf(me.username) < 0) { bad++; continue; }
+        const keys = cleanKeys(it.keys, g);
+        if (!Object.keys(keys).length) { bad++; continue; }
+        db.messages.push({ id: it.id, gid: g.id, from: (it.from === me.username ? me.username : me.username), keys, ts, deleted: false, restored: true });
+        have.add(it.id); imported++;
+      } else {
+        const peer = db.users.find(x => x.username === String(it.to || ''));
+        if (!peer || typeof it.ciphertext !== 'string' || typeof it.iv !== 'string' || !it.ciphertext || !it.iv || it.ciphertext.length > 200000) { bad++; continue; }
+        const sender = it.from === me.username ? me.username : peer.username;
+        const rcpt = sender === me.username ? peer.username : me.username;
+        db.messages.push({ id: it.id, from: sender, to: rcpt, ciphertext: it.ciphertext, iv: it.iv, ts, delivered: true, read: false, restored: true });
+        have.add(it.id); imported++;
+      }
+    }
+    if (imported) saveDB();
+    cb && cb({ ok: true, imported, skipped, bad });
   });
   // v20: إعدادات الخصوصية (بتتطبق عند السيرفر)
   socket.on('priv:set', (d, cb) => {
@@ -936,7 +1092,7 @@ io.on('connection', (socket) => {
   // رفع المفتاح العام للمستخدم (المفتاح الخاص لا يغادر جهازه أبدًا)
   socket.on('pubkey', (jwk, cb) => {
     if (!needAuth(cb)) return;
-    me.publicKey = jwk; saveDB(); cb && cb({ ok: true });
+    me.publicKey = jwk; saveDB(); socket.broadcast.emit('pubkey:changed', { username: me.username }); cb && cb({ ok: true });
   });
   // نسخة احتياطية مشفرة من المفتاح الخاص (مشفرة في المتصفح بكلمة سر الاسترجاع، السيرفر مبيعرفش الكلمة)
   socket.on('backup:get', (cb) => {
@@ -979,34 +1135,65 @@ io.on('connection', (socket) => {
   // الرسايل: ciphertext + iv فقط — السيرفر لا يستطيع قراءتها
   socket.on('msg', (data, cb) => {
     if (!needAuth(cb)) return;
-    const to = db.users.find(x => x.username === data.to);
+    // v22: رسالة لنفسك (chat with yourself) مسموحة — to = me
+    const to = (data.to === me.username) ? me : db.users.find(x => x.username === data.to);
     if (!to || !data.ciphertext || !data.iv) return cb && cb({ error: 'رسالة غير صالحة' });
     if ((to.blocked || []).indexOf(me.username) >= 0) return cb && cb({ error: 'الرسالة مش هتوصل' });
     if ((me.blocked || []).indexOf(to.username) >= 0) return cb && cb({ error: 'انت حاظر الشخص ده — افتح الحظر الأول' });
     const m = { id: id(), from: me.username, to: to.username, ciphertext: data.ciphertext, iv: data.iv,
-                ts: Date.now(), delivered: online.has(to.id), read: false };
+                ts: Date.now(), delivered: (to.username === me.username) || online.has(to.id),
+                deliveredAt: ((to.username === me.username) || online.has(to.id)) ? Date.now() : 0, read: false, readAt: 0 };
+    if (data.fromDev) m.fromDev = String(data.fromDev).slice(0, 40);
+    if (data.devKeys && typeof data.devKeys === 'object') {
+      const clean = {}; let n = 0;
+      for (const k of Object.keys(data.devKeys)) {
+        if (n >= 40) break;
+        const e = data.devKeys[k];
+        if (!e || typeof e.ciphertext !== 'string' || typeof e.iv !== 'string') continue;
+        clean[String(k).slice(0, 40)] = { ciphertext: e.ciphertext, iv: e.iv }; n++;
+      }
+      if (n) m.devKeys = clean;
+    }
     if (TTL_OK.indexOf(data.ttl) >= 0) m.exp = m.ts + data.ttl * 1000;   // رسالة بتختفي: السيرفر بيمسحها بعد المدة
     db.messages.push(m); saveDB();
-    io.to('user:' + to.id).emit('msg', m);
-    sendPush(to.username, me.username, 'msg', me.username);
-    cb && cb({ ok: true, id: m.id, ts: m.ts, delivered: m.delivered });
+    io.to('user:' + to.id).emit('msg', pickDevKeys(m, to));
+    socket.to('user:' + me.id).emit('msg', pickDevKeys(m, me));   // v23: أجهزتي التانية بتشوف اللي بعتّه
+    if (to.username !== me.username) sendPush(to.username, me.username, 'msg', me.username);
+    cb && cb({ ok: true, id: m.id, ts: m.ts, delivered: m.delivered, deliveredAt: m.deliveredAt });
   });
   socket.on('history', (peer, cb) => {
     if (!needAuth(cb)) return;
     const list = db.messages.filter(m => !m.gid &&
       ((m.from === me.username && m.to === peer) || (m.from === peer && m.to === me.username)));
-    cb(list.map(m => m.reactions ? Object.assign({}, m, { reactions: viewRx(m, me.username) }) : m));
+    cb(list.map(m => pickDevKeys(m.reactions ? Object.assign({}, m, { reactions: viewRx(m, me.username) }) : Object.assign({}, m), me)));
   });
   socket.on('read', (peer, cb) => {
     if (!needAuth(cb)) return;
     const ids = []; const noRcpt = !!(me.priv && me.priv.receipts === false);
-    for (const m of db.messages) if (m.from === peer && m.to === me.username && !m.read && !m.deleted) { m.delivered = true; if (!noRcpt) m.read = true; ids.push(m.id); }
+    for (const m of db.messages) if (m.from === peer && m.to === me.username && !m.read && !m.deleted) { m.delivered = true; if (!m.deliveredAt) m.deliveredAt = Date.now(); if (!noRcpt) { m.read = true; m.readAt = Date.now(); } ids.push(m.id); }
     if (ids.length) {
       saveDB();
       const p = db.users.find(x => x.username === peer);
-      if (p && !noRcpt) io.to('user:' + p.id).emit('read', { ids, by: me.username });
+      if (p && !noRcpt) io.to('user:' + p.id).emit('read', { ids, by: me.username, at: Date.now() });
     }
     cb && cb({ ok: true });
+  });
+  socket.on('report', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const u = db.users.find(x => x.username === (d && d.username));
+    if (!u) return cb && cb({ error: 'مش موجود' });
+    db.reports = db.reports || [];
+    if (db.reports.length > 5000) db.reports.shift();
+    db.reports.push({ id: id(), by: me.username, username: u.username, reason: String((d && d.reason) || '').slice(0, 200), ts: Date.now() });
+    saveDB();
+    cb && cb({ ok: true });
+  });
+  socket.on('chat:clear', (peer, cb) => {
+    if (!needAuth(cb)) return;
+    const before = db.messages.length;
+    db.messages = db.messages.filter(m => !(!m.gid && ((m.from === me.username && m.to === peer) || (m.from === peer && m.to === me.username))));
+    saveDB();
+    cb && cb({ ok: true, removed: before - db.messages.length });
   });
   socket.on('typing', (to) => {
     if (!me) return;
@@ -1161,6 +1348,62 @@ io.on('connection', (socket) => {
     }
     cb && cb({ ok: true });
   });
+  // ---------- القنوات: بث لمالك واحد ومتابعين كتير (زي واتساب: مش مشفرة طرف-لطرف) ----------
+  db.channels = db.channels || [];
+  function chPub(c, uname) {
+    const posts = c.posts || [];
+    const last = posts.length ? posts[posts.length - 1] : null;
+    return { id: c.id, name: c.name, desc: c.desc || '', owner: c.owner, ts: c.ts, subs: (c.subs || []).length,
+      mine: c.owner === uname, joined: (c.subs || []).indexOf(uname) >= 0,
+      last: last ? String(last.text || '').slice(0, 90) : '', lastTs: last ? last.ts : c.ts };
+  }
+  socket.on('ch:list', (data, cb) => {
+    if (!needAuth(cb)) return;
+    cb && cb({ ok: true, channels: db.channels.map(c => chPub(c, me.username)) });
+  });
+  socket.on('ch:create', (data, cb) => {
+    if (!needAuth(cb)) return;
+    const name = String((data && data.name) || '').trim().slice(0, 60);
+    if (!name) return cb && cb({ error: 'اسم القناة مطلوب' });
+    const c = { id: id(), name, desc: String((data && data.desc) || '').slice(0, 300), owner: me.username, ts: Date.now(), subs: [me.username], posts: [] };
+    db.channels.push(c); saveDB();
+    cb && cb({ ok: true, id: c.id });
+  });
+  socket.on('ch:sub', (data, cb) => {
+    if (!needAuth(cb)) return;
+    const c = db.channels.find(x => x.id === (data && data.id));
+    if (!c) return cb && cb({ error: 'القناة مش موجودة' });
+    c.subs = c.subs || [];
+    const on = !!(data && data.on);
+    const i = c.subs.indexOf(me.username);
+    if (on && i < 0) c.subs.push(me.username);
+    if (!on && i >= 0 && c.owner !== me.username) c.subs.splice(i, 1);
+    saveDB();
+    cb && cb({ ok: true, subs: c.subs.length });
+  });
+  socket.on('ch:post', (data, cb) => {
+    if (!needAuth(cb)) return;
+    const c = db.channels.find(x => x.id === (data && data.id));
+    if (!c) return cb && cb({ error: 'القناة مش موجودة' });
+    if (c.owner !== me.username) return cb && cb({ error: 'البوست في القنوات لصاحبها بس' });
+    const text = String((data && data.text) || '').trim().slice(0, 4000);
+    if (!text) return cb && cb({ error: 'اكتب حاجة الاول' });
+    const post = { id: id(), from: me.username, ts: Date.now(), text };
+    c.posts = c.posts || []; c.posts.push(post); saveDB();
+    for (const n of (c.subs || [])) {
+      if (n === me.username) continue;
+      const r = roomOf(n);
+      if (r) io.to(r).emit('ch:new', { id: c.id, name: c.name, post });
+    }
+    cb && cb({ ok: true, post });
+  });
+  socket.on('ch:get', (data, cb) => {
+    if (!needAuth(cb)) return;
+    const c = db.channels.find(x => x.id === (data && data.id));
+    if (!c) return cb && cb({ error: 'القناة مش موجودة' });
+    cb && cb({ ok: true, channel: chPub(c, me.username), posts: (c.posts || []).slice(-200) });
+  });
+
   // ---------- ردود الفعل (مشفرة طرف-لطرف: السيرفر مش بيشوف الإيموجي) ----------
   socket.on('react', (data, cb) => {
     if (!needAuth(cb)) return;
@@ -1354,6 +1597,7 @@ io.on('connection', (socket) => {
     const keys = cleanKeys(data && data.keys, g);
     if (!Object.keys(keys).length) return cb && cb({ error: 'رسالة غير صالحة' });
     const m = { id: id(), gid: g.id, from: me.username, keys, ts: Date.now(), deleted: false };
+    if (data.fromDev) m.fromDev = String(data.fromDev).slice(0, 40);
     if (TTL_OK.indexOf(data.ttl) >= 0) m.exp = m.ts + data.ttl * 1000;
     db.messages.push(m); saveDB();
     for (const n of g.members) {
@@ -1362,10 +1606,38 @@ io.on('connection', (socket) => {
       const tu = db.users.find(x => x.username === n);
       if (tu && (tu.blocked || []).indexOf(me.username) >= 0) continue;
       const r = roomOf(n); if (!r) continue;
-      io.to(r).emit('gmsg', { id: m.id, gid: g.id, from: me.username, ts: m.ts, exp: m.exp || null, ciphertext: k.ciphertext, iv: k.iv });
+      m.deliveredBy = m.deliveredBy || {}; m.deliveredBy[n] = Date.now();
+      io.to(r).emit('gmsg', { id: m.id, gid: g.id, from: me.username, ts: m.ts, exp: m.exp || null, ciphertext: k.ciphertext, iv: k.iv, fromDev: m.fromDev || null, dev: k.dev || null });
+      io.to('user:' + me.id).emit('gdeliver', { gid: g.id, ids: [m.id], by: n, at: m.deliveredBy[n] });
       sendPush(n, me.username, 'msg', 'g:' + g.id);
     }
+    const km = keys[me.username];
+    if (km && km.ciphertext) socket.to('user:' + me.id).emit('gmsg', { id: m.id, gid: g.id, from: me.username, ts: m.ts, exp: m.exp || null, ciphertext: km.ciphertext, iv: km.iv, fromDev: m.fromDev || null, dev: km.dev || null });
     cb && cb({ ok: true, id: m.id, ts: m.ts });
+  });
+  // v24: إيصالات القراءة في المجموعات لكل عضو لوحده (معلومات الرسالة زي واتساب)
+  socket.on('gread', (gid, cb) => {
+    if (!needAuth(cb)) return;
+    const g = db.groups.find(x => x.id === gid);
+    if (!g || g.members.indexOf(me.username) < 0) return cb && cb({ ok: false });
+    const now = Date.now(); const bySender = {};
+    for (const m of db.messages) {
+      if (m.gid !== gid || m.from === me.username || m.deleted) continue;
+      m.readBy = m.readBy || {};
+      if (m.readBy[me.username]) continue;
+      m.readBy[me.username] = now;
+      m.deliveredBy = m.deliveredBy || {};
+      if (!m.deliveredBy[me.username]) m.deliveredBy[me.username] = now;
+      (bySender[m.from] = bySender[m.from] || []).push(m.id);
+    }
+    if (Object.keys(bySender).length) {
+      saveDB();
+      for (const sender of Object.keys(bySender)) {
+        const su = db.users.find(x => x.username === sender);
+        if (su) io.to('user:' + su.id).emit('gread', { gid: gid, ids: bySender[sender], by: me.username, at: now });
+      }
+    }
+    cb && cb({ ok: true });
   });
   socket.on('ghistory', (gid, cb) => {
     if (!needAuth(cb)) return;
@@ -1375,8 +1647,8 @@ io.on('connection', (socket) => {
     // العضو الجديد مبيشوفش الرسايل القديمة (ما اتشفرتلوش)
     cb(db.messages.filter(m => m.gid === gid && ((m.keys && m.keys[me.username]) || (m.deleted && m.ts >= jt))).map(m => {
       const k = m.keys && m.keys[me.username];
-      return { id: m.id, gid: m.gid, from: m.from, ts: m.ts, exp: m.exp || null, deleted: !!m.deleted, delBy: m.delBy || null, edited: !!m.edited, reactions: viewRx(m, me.username),
-               ciphertext: k ? k.ciphertext : null, iv: k ? k.iv : null };
+      return { id: m.id, gid: m.gid, from: m.from, ts: m.ts, exp: m.exp || null, deleted: !!m.deleted, delBy: m.delBy || null, edited: !!m.edited, reactions: viewRx(m, me.username), readBy: m.readBy || null, deliveredBy: m.deliveredBy || null,
+               ciphertext: k ? k.ciphertext : null, iv: k ? k.iv : null, fromDev: m.fromDev || null, dev: (k && k.dev) || null };
     }));
   });
 
@@ -1474,6 +1746,15 @@ io.on('connection', (socket) => {
     const other = db.users.find(x => x.username === (c.from === me.username ? c.to : c.from));
     if (other) io.to('user:' + other.id).emit('call:ice', { id: c.id, candidate: data.candidate });
   });
+  // ---------- الانتظار: الطرف اللي حط التاني على hold بيبلّغه ----------
+  socket.on('call:hold', (data) => {
+    const c = findCall(data && data.id); if (!me || !c) return;
+    if (c.from !== me.username && c.to !== me.username) return;
+    const other = c.from === me.username ? c.to : c.from;
+    const o = db.users.find(x => x.username === other);
+    if (o) io.to('user:' + o.id).emit('call:held', { id: c.id, on: !!(data && data.on) });
+  });
+
   socket.on('call:end', (data) => {
     const c = findCall(data && data.id); if (!me || !c) return;
     if (c.from !== me.username && c.to !== me.username) return;
@@ -1490,6 +1771,46 @@ io.on('connection', (socket) => {
   });
 
   // بدء مكالمة جماعية في جروب
+  // ---------- ربط جهاز جديد: نقل مفتاح التشفير مشفّر بمفتاح من الـ QR، والسيرفر مبيشوفش المفتاح ----------
+  socket.on('link:new', (cb) => {
+    if (!needAuth(cb)) return;
+    const pid = id();
+    links.set(pid, { pid, uid: me.id, exp: Date.now() + 180000, blob: null });
+    cb && cb({ ok: true, pid, ttl: 180 });
+  });
+  socket.on('link:join', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const L = links.get(d && d.pid);
+    if (!L || L.exp < Date.now()) return cb && cb({ error: 'الكود انتهى، اعمل واحد جديد' });
+    if (L.uid !== me.id) return cb && cb({ error: 'الكود مش لحسابك' });
+    io.to('user:' + L.uid).emit('link:claim', { pid: L.pid, device: String((d && d.device) || '').slice(0, 40), pub: String((d && d.pub) || '').slice(0, 200) });
+    cb && cb({ ok: true });
+  });
+  socket.on('link:push', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const L = links.get(d && d.pid);
+    if (!L || L.exp < Date.now()) return cb && cb({ error: 'الكود انتهى' });
+    if (L.uid !== me.id) return cb && cb({ error: 'الكود مش لحسابك' });
+    const blob = String((d && d.blob) || '');
+    if (!blob || blob.length > 200000) return cb && cb({ error: 'حجم البيانات كبير' });
+    L.blob = blob;
+    io.to('user:' + L.uid).emit('link:blob', { pid: L.pid });
+    cb && cb({ ok: true });
+  });
+  socket.on('link:pull', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const L = links.get(d && d.pid);
+    if (!L || L.exp < Date.now() || !L.blob) return cb && cb({ error: 'مفيش بيانات للربط' });
+    if (L.uid !== me.id) return cb && cb({ error: 'الكود مش لحسابك' });
+    const blob = L.blob; links.delete(L.pid);
+    cb && cb({ ok: true, blob });
+  });
+  socket.on('link:cancel', (d, cb) => {
+    if (!needAuth(cb)) return;
+    const L = links.get(d && d.pid);
+    if (L && L.uid === me.id) links.delete(d.pid);
+    cb && cb({ ok: true });
+  });
   socket.on('gcall:start', (data, cb) => {
     if (!needAuth(cb)) return;
     const g = db.groups.find(x => x.id === (data && data.gid));
@@ -1507,7 +1828,7 @@ io.on('connection', (socket) => {
     const g = db.groups.find(x => x.id === c.gid);
     if (!g || g.members.indexOf(me.username) < 0) return cb && cb({ error: 'مش عضو في الجروب' });
     if (c.parts.indexOf(me.username) < 0) {
-      if (c.parts.length >= GCALL_MAX) return cb && cb({ error: 'المكالمة مليانة (4 كحد أقصى)' });
+      if (c.parts.length >= GCALL_MAX) return cb && cb({ error: 'المكالمة مليانة (8 كحد أقصى)' });
       c.parts.push(me.username);
       for (const n of c.parts) { if (n === me.username) continue; const r = roomOf(n); if (r) io.to(r).emit('gcall:peer-joined', { id: c.id, user: me.username }); }
     }
