@@ -724,7 +724,7 @@ body.wp-3 #messages{background:linear-gradient(180deg,rgba(244,114,182,.18),rgba
         <button class="icon-btn" id="btn-img" title="إرسال صورة">🖼️</button>
         <div id="in-pill"><button class="icon-btn" id="btn-stk" title="ملصقات">😀</button>
         <button class="icon-btn" id="btn-loc" title="موقعك">📍</button>
-        <input type="file" id="img-input" accept="image/*" multiple class="hidden">
+        <input type="file" id="img-input" accept="image/*,video/*" multiple class="hidden">
         <input type="file" id="file-input" multiple class="hidden">
         <input id="msg-input" placeholder="اكتب رسالة…" autocomplete="off">
         <button class="icon-btn" id="btn-more" title="إرفاق">📎</button>
@@ -1067,9 +1067,10 @@ function groupOf(k){ return (state.groups||[]).filter(g=>'g:'+g.id===k)[0] || nu
 function shortText(dec){
   if(!dec) return '🔐 رسالة مشفرة';
   if(dec.stk) return dec.stk;
-  if(dec.loc) return '📍 موقع';
+  if(dec.cl) return '📞 رابط مكالمة';
+  if(dec.loc) return dec.live?'📍 موقع مباشر':'📍 موقع';
   if(typeof dec.ttlSet==='number') return dec.ttlSet?('⏳ رسايل بتختفي بعد '+ttlLabel(dec.ttlSet)):'⏳ اختفاء الرسايل اتقفل';
-  if(dec.att) return dec.att.kind==='img'?'🖼️ صورة':dec.att.kind==='voice'?'🎙️ رسالة صوتية':'📎 '+(dec.att.name||'ملف');
+  if(dec.att) return dec.att.kind==='img'?'🖼️ صورة':dec.att.kind==='voice'?'🎙️ رسالة صوتية':(dec.att.kind==='video'||String(dec.att.mime||'').indexOf('video/')===0)?'🎬 فيديو':'📎 '+(dec.att.name||'ملف');
   if(dec.img) return '🖼️ صورة';
   return dec.t||'';
 }
@@ -1737,6 +1738,11 @@ async function startApp(token, username, password){
   socket.on('group:update', async g=>{ await decGroup(g); state.groups=state.groups.map(x=>x.id===g.id?g:x); if(state.peer==='g:'+g.id){ state.group=g; setGroupHeader(g); } if(state._gi&&document.body.contains(state._gi.box)) state._gi.draw(); refreshSidebar(); });
   socket.on('group:removed', d=>{ const g=groupOf('g:'+d.id); removeGroupLocal(d.id); if(g) toast('مبقتش في مجموعة «'+g.name+'»'); });
   socket.on('status:new', ()=>{ if(state.tab==='status') loadStatuses(); refreshStrip(true); });
+  socket.on('status:views', ()=>{ if(state.tab==='status') loadStatuses(); refreshStrip(true); });
+  const gTick=(kind)=>d=>{ if(!d||!d.gid) return; const key='g:'+d.gid; const ch=state.chats[key]; if(!ch) return; const ids=d.ids||[]; const at=d.at||Date.now();
+    ch.msgs.forEach(m=>{ if(m.from!==state.me||ids.indexOf(m.id)<0) return; m.deliveredBy=m.deliveredBy||{}; m.readBy=m.readBy||{}; if(d.by){ m.deliveredBy[d.by]=at; if(kind==='read') m.readBy[d.by]=at; }
+      const el=document.querySelector('.msg[data-id="'+m.id+'"] .ticks'); if(el){ const t=gTickState(m); el.classList.toggle('read',t.read); el.innerHTML=t.del?'✓✓':'✓'; } }); };
+  socket.on('gdeliver', gTick('delivered')); socket.on('gread', gTick('read'));
   bindCallEvents(socket); bindGCallEvents(socket);
   setupPush(socket);
 }
@@ -1951,7 +1957,7 @@ async function onIncomingGroup(m){
   if(m.dec && typeof m.dec.ttlSet==='number') setTTL(key, m.dec.ttlSet);
   state.chats[key].msgs.push(m);
   if(m.from!==state.me && state.peer!==key) addUnread(key);
-  if(state.peer===key) appendMsg(m);
+  if(state.peer===key){ appendMsg(m); if(m.from!==state.me) state.socket.emit('gread', m.gid); }
   else if(m.from!==state.me && !isMuted(key)) msgToast(m.from,m,true);
   if(m.from!==state.me && !isMuted(key)) playMsgSound();
   refreshSidebar();
@@ -1981,6 +1987,7 @@ $('#g-create').onclick=async()=>{
       $('#group-modal').classList.add('hidden'); $('#g-name').value='';
       if(!state.groups.some(g=>g.id===r.group.id)) state.groups.push(r.group);
       setActiveTab('chats'); openChat('g:'+r.group.id); toast('المجموعة اتعملت ✅');
+      if(r.notFound && r.notFound.length) setTimeout(()=>toast('مفيش مستخدم بالأسماء دي: '+r.notFound.join('، ')),400);
     } else toast((r&&r.error)||'مش عارف أعمل المجموعة');
   });
 };
@@ -2029,7 +2036,7 @@ async function openGroup(key){
   state.socket.emit('ghistory', g.id, async list=>{
     state.chats[key]={msgs:[]};
     for(const m of list){ await decorateMsg(m); state.chats[key].msgs.push(m); }
-    if(state.peer===key){ renderMsgs(); }
+    if(state.peer===key){ renderMsgs(); state.socket.emit('gread', g.id); }
     refreshSidebar();
   });
 }
@@ -2079,8 +2086,16 @@ function renderMsgs(){
   (state.chats[state.peer]?state.chats[state.peer].msgs:[]).forEach(m=>appendMsg(m,false));
   box.scrollTop=box.scrollHeight;
 }
+function gTickState(m){
+  const g=groupOf('g:'+m.gid); const others=((g&&g.members)||[]).filter(n=>n!==state.me);
+  const rb=m.readBy||{}, db=m.deliveredBy||{};
+  const read=others.length>0 && others.every(n=>rb[n]);
+  const del=read || Object.keys(db).length>0 || Object.keys(rb).length>0 || !!m.delivered;
+  return {read, del};
+}
 function ticksHtml(m){
   if(m.from!==state.me) return '';
+  if(m.gid){ const t=gTickState(m); return t.read?'<span class="ticks read">✓✓</span>':t.del?'<span class="ticks">✓✓</span>':'<span class="ticks">✓</span>'; }
   if(m.read) return '<span class="ticks read">✓✓</span>';
   if(m.delivered) return '<span class="ticks">✓✓</span>';
   return '<span class="ticks">✓</span>';
@@ -2112,15 +2127,17 @@ function appendMsg(m, scroll=true){
     const q = m.dec.re ? '<div class="quote" data-to="'+esc(m.dec.re.id)+'"><b>'+esc(m.dec.re.from||'')+'</b><span>'+esc(m.dec.re.t||'')+'</span></div>' : '';
     if(m.dec.stk) body = q + '<div class="stk">'+esc(m.dec.stk)+'</div>';
     else if(m.dec.loc && typeof m.dec.loc.lat==='number' && typeof m.dec.loc.lon==='number') body = q + '<div class="loc">📍 <b>موقع</b><br><span style="font-size:12.5px">'+m.dec.loc.lat.toFixed(5)+', '+m.dec.loc.lon.toFixed(5)+'</span><br><a href="https://maps.google.com/?q='+m.dec.loc.lat+','+m.dec.loc.lon+'" target="_blank" rel="noopener">افتح في الخريطة 🗺️</a></div>';
+    else if(m.dec.cl && m.dec.cl.token) body = q + '<div class="attach-card" data-cl="'+esc(m.dec.cl.token)+'"><div class="ic">📞</div><div class="fi"><div class="nm">رابط مكالمة '+(m.dec.cl.type==='video'?'فيديو':'صوت')+(m.dec.cl.title?' — '+esc(m.dec.cl.title):'')+'</div><div class="sz">اضغط لنسخ الرابط، وافتحه من تطبيق واصل</div></div></div>';
     else if(m.dec.att) body = q + cap + '<div class="att-slot"></div>';
     else if(m.dec.img) body = q + '<img src="'+m.dec.img+'" alt="صورة">';
     else body = q + cap;
   } else body = '<span style="opacity:.7">🔐 رسالة مشفرة (المفتاح مش موجود على الجهاز ده)</span>';
   const who = (!mine && m.gid) ? '<div class="who">'+esc(m.from)+'</div>' : '';
   const fwd = (m.dec&&m.dec.fwd) ? '<div class="fwd">↪️ محوّلة</div>' : '';
-  d.innerHTML = who + fwd + body + rxHtml(m) + '<div class="meta">'+(m.edited&&!m.deleted?'<span class="edtag">معدّلة</span>':'')+(m.exp?'<span class="edtag">⏳</span>':'')+fmtTime(m.ts)+(m.gid?'':ticksHtml(m))+'</div>';
+  d.innerHTML = who + fwd + body + rxHtml(m) + '<div class="meta">'+(m.edited&&!m.deleted?'<span class="edtag">معدّلة</span>':'')+(m.exp?'<span class="edtag">⏳</span>':'')+fmtTime(m.ts)+ticksHtml(m)+'</div>';
   if(m.exp) setTimeout(()=>{ const el=document.querySelector('.msg[data-id="'+m.id+'"]'); if(el) el.remove(); }, Math.min(m.exp-Date.now(), 2147483647));
   d.querySelectorAll('.rxc').forEach(c=>{ c.onclick=ev=>{ ev.stopPropagation(); sendReact(m,c.dataset.e); }; });
+  d.querySelectorAll('[data-cl]').forEach(c=>{ c.onclick=async ev=>{ ev.stopPropagation(); const u=location.origin+'/#c='+c.dataset.cl; try{ await navigator.clipboard.writeText(u); toast('اتنسخ رابط المكالمة 📋'); }catch(e){ toast(u); } }; });
   box.appendChild(d);
   if(m.dec && m.dec.att) fillAtt(d, m.dec.att);
   if(scroll) box.scrollTop=box.scrollHeight;
@@ -2221,7 +2238,7 @@ async function sendGroupPayload(g, payload){
   return new Promise(res=>{
     state.socket.emit('gmsg',{gid:g.id, keys, ttl:getTTL(key)||undefined}, r=>{
       if(r&&r.ok){
-        const m={id:r.id, gid:g.id, from:state.me, ts:r.ts, dec:payload};
+        const m={id:r.id, gid:g.id, from:state.me, ts:r.ts, dec:payload, deliveredBy:{}, readBy:{}};
         if(!state.chats[key]) state.chats[key]={msgs:[]};
         state.chats[key].msgs.push(m);
         if(state.peer===key) appendMsg(m);
@@ -2284,7 +2301,10 @@ function resizeImage(file, cb){
   }; img.src=r.result; };
   r.readAsDataURL(file);
 }
-$('#back-btn').onclick=()=>{ if(rec) stopRec(true); $('#chat-pane').classList.remove('open'); state.peer=null; state.group=null; state.reply=null; showReplyBar(); refreshSidebar(); };
+function closeChat(){ if(rec) stopRec(true); $('#chat-pane').classList.remove('open'); state.peer=null; state.group=null; state.reply=null; showReplyBar(); refreshSidebar(); }
+$('#back-btn').onclick=()=>{ if(history.state && history.state.w) history.back(); else closeChat(); };
+window.addEventListener('popstate',()=>{ if(state.peer) closeChat(); });
+(function(){ const _oc=openChat; openChat=async function(p){ const r=await _oc.apply(this,arguments); try{ if(state.peer && !(history.state&&history.state.w)) history.pushState({w:1},''); }catch(e){} return r; }; })();
 
 /* ---------- المرفقات: صور وملفات ---------- */
 const MAX_FILE = 8*1024*1024;
@@ -2390,6 +2410,11 @@ async function fillAtt(el, att){
       slot.appendChild(im);
     }else if(att.kind==='voice'){
       fillVoice(slot, att);
+    }else if(att.kind==='video' || String(att.mime||'').indexOf('video/')===0){
+      const url = await blobUrl(att);
+      slot.innerHTML='';
+      const vd=document.createElement('video'); vd.controls=true; vd.playsInline=true; vd.preload='metadata'; vd.src=url; vd.style.cssText='max-width:100%;max-height:340px;border-radius:10px;display:block;background:#000';
+      slot.appendChild(vd);
     }else{
       slot.innerHTML='<div class="attach-card"><div class="ic">'+fileIcon(att.mime)+'</div><div class="fi"><div class="nm">'+esc(att.name||'ملف')+'</div><div class="sz">'+fmtSize(att.size)+' • دوس للتحميل</div></div></div>';
       const card = slot.querySelector('.attach-card');
@@ -2679,10 +2704,10 @@ function playOnce(seq){
   try{
     if(!seq.length) return;
     const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
-    const c=new AC(); if(c.resume) c.resume();
+    // one shared context, never closed: closing it per sound made the next sound throw "AudioContext is closed"
+    if(!window._wAC || window._wAC.state==='closed') window._wAC=new AC();
+    const c=window._wAC; if(c.state==='suspended' && c.resume) c.resume().catch(()=>{});
     playSeq(c,seq);
-    const end=Math.max.apply(null,seq.map(x=>x[1]+x[2]))+0.3;
-    setTimeout(()=>{ try{ c.close(); }catch(e){} }, end*1000);
   }catch(e){}
 }
 function playMsgSound(){ playOnce(MSG_TONES[getPref('wasel-msg-sound','pop',MSG_TONES)].seq); }
@@ -3541,9 +3566,9 @@ if(savedToken && savedUser) startApp(savedToken, savedUser);
     toast(t? from+': '+t : (group?'رسالة في مجموعة من '+from:'رسالة جديدة من '+from)); };
   /* ---- شكل قايمة المحادثات ---- */
   window.shortText=function(dec){
-    if(!dec) return 'رسالة مشفرة'; if(dec.stk) return dec.stk; if(dec.loc) return 'موقع';
+    if(!dec) return 'رسالة مشفرة'; if(dec.stk) return dec.stk; if(dec.cl) return 'رابط مكالمة'; if(dec.loc) return dec.live?'موقع مباشر':'موقع';
     if(typeof dec.ttlSet==='number') return dec.ttlSet?('رسايل بتختفي بعد '+ttlLabel(dec.ttlSet)):'اختفاء الرسايل اتقفل';
-    if(dec.att) return dec.att.kind==='img'?'صورة':dec.att.kind==='voice'?'رسالة صوتية':(dec.att.name||'ملف');
+    if(dec.att) return dec.att.kind==='img'?'صورة':dec.att.kind==='voice'?'رسالة صوتية':(dec.att.kind==='video'||String(dec.att.mime||'').indexOf('video/')===0)?'فيديو':(dec.att.name||'ملف');
     if(dec.img) return 'صورة'; return dec.t||''; };
   function decoratePreviews(){
     document.querySelectorAll('#side-list .chat-item').forEach(el=>{
